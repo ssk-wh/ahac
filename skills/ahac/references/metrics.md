@@ -53,3 +53,7 @@ python .harness/scripts/ahac.py status [--json]
 ## 观测 hook 记录的脱敏约束
 
 `sessions.jsonl` 每条只含聚合计数、命令**指纹**（前两个 token，参数值替换为 `<arg>`）、错误指纹（首行脱敏截断 ≤60 字符）与相对路径；不写工具输出正文、命令参数值、input 内容、环境变量或密钥。hook 失败静默、不联网、不输出（可选 SessionStart 提醒默认关闭，需 `setup --reminders` 显式开启；开启后基于 `sessions.jsonl` 聚合会话数/`applied_at` 判定是否输出 ≤1 行 `additionalContext`，无提醒时静默）。字段明细见 [schemas.md](schemas.md)。
+
+## 报告健康检查（`ahac lint`）
+
+`ahac report` 第 9 节「健康检查（ahac lint）」只读复用 `lint.lint(root, now=now)` 的结果（零 token、不联网）：展示 `summary.errors / warnings / checked` 与最多 10 条 Top 问题（`[severity] code path：message`），并提示运行 `ahac lint` 查看完整列表与修复建议。报告不因存在体检问题而失败；空项目下该节显示「未发现问题」。`ahac lint [--json] [--strict]` 的完整问题代码与退出码见 [schemas.md](schemas.md) 第 12 节。

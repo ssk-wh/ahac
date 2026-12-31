@@ -27,6 +27,7 @@ COMMANDS = [
     "report",
     "status",
     "hook",
+    "lint",
 ]
 
 

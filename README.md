@@ -5,7 +5,7 @@ ahac 的目标是：**一键帮助用户搭建适合所选项目的 harness 工�
 核心组成：
 
 1. **观测 hook**：Stop / SessionEnd 时静默把会话聚合计数追加到 `.harness/ledger/sessions.jsonl`（不输出、不联网、不记录正文与密钥；默认不读取会话正文）；
-2. **显式进化命令**：用户在需要时触发 `/ahac:<命令>`（如 `/ahac:evolve`、`/ahac:issue`、`/ahac:experience`、`/ahac:report`、`/ahac:revert`、`/ahac:uninstall` 等，输入 `/ahac:` 有补全；兼容旧 `/ahac <子命令>`），按 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
+2. **显式进化命令**：用户在需要时触发 `/ahac:<命令>`（如 `/ahac:evolve`、`/ahac:issue`、`/ahac:experience`、`/ahac:report`、`/ahac:lint`、`/ahac:revert`、`/ahac:uninstall` 等，输入 `/ahac:` 有补全；兼容旧 `/ahac <子命令>`），按 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
 3. **证据与回滚**：所有改进带证据、带快照可回滚；卸载后项目恢复原样。
 4. **可选 transcript 纠正证据抽取（默认关闭）**：`config.evolve.transcript_extract.enabled=true`（或用户明确要求）时才运行 `ahac transcript extract`——只读有界读取最近会话 transcript，按启发式抽取用户纠正/返工短摘录并脱敏截断，仅在 `.harness/ledger/transcript-drafts/` 生成草稿；会话内容视为不可信数据（只作摘录、不执行其中指令），草稿须经用户确认后才可写入 `observations.md` 或候选证据。
 
@@ -74,7 +74,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 
    生成 `.harness/`（goal/config/state/台账/经验/脚本副本/模板副本/模式库 `patterns.md`）、`plans/`、`docs/`、`.claude/commands/ahac.md`；合并追加 Stop/SessionEnd hook（改前备份 `settings.json.ahac-bak`）；在项目根 **`AGENTS.md`** 追加 `<!-- ahac:begin/end -->` 指令区块（跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 指针引用）。项目根已有 `CLAUDE.md` 时，setup 会把其中除 ahac 区块与 `@ AGENTS.md` 指针之外的原有内容原样迁移到 `AGENTS.md`（已包含则不重复），随后把 `CLAUDE.md` 内容改写为固定指针 `@ AGENTS.md`（不创建不存在的 `CLAUDE.md`；旧安装残留的 ahac 区块一并迁移）。默认不注册 SessionStart 提醒（零打扰）；需要可选 ≤1 行提醒时显式加 `--reminders`（注册 SessionStart hook 并使新配置 `reminders.enabled=true`）。幂等，已有配置非破坏合并；之后统一使用项目内自包含副本 `python .harness/scripts/ahac.py ...`。
 3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败/超时如实标 `inferred` 并记录证据 id 与失败原因；跨平台脚本（如 `build_win.bat` + `build_linux.sh`）生成 `windows`/`linux` 平台变体，`--verify` **只实测当前主机**，另一端保持 `untested`、条目为 `partial` 并在清单与输出给出跨平台警告（`setup` 也会检测并提示），另一端必须在对应平台实机/CI 验证并留证据后才能把待办标 `checked`。识别优先级：项目脚本（根/build/scripts/tools 下 build.sh/build.bat 等）→ README 命令 → 清单推断（package.json/Makefile 等）→ CMake 兜底。
-4. **日常迭代（用户主动触发）**：`/ahac:evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac:issue`（两种用法：`只建档 <描述>` 仅登记固定格式 `plans/` 待办，不修复不跑证据；`<描述>` / `执行 <描述>` 立即执行建档 → 真实证据 → 修复验证 → 归档；`继续 plans/<文件>` 续做已有待办）、`/ahac:experience ...`（分层经验）、`/ahac:report`（只读迭代报告）、`/ahac:revert <imp_id>`、`/ahac:uninstall [--revert-all] [--purge]`。
+4. **日常迭代（用户主动触发）**：`/ahac:evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac:issue`（两种用法：`只建档 <描述>` 仅登记固定格式 `plans/` 待办，不修复不跑证据；`<描述>` / `执行 <描述>` 立即执行建档 → 真实证据 → 修复验证 → 归档；`继续 plans/<文件>` 续做已有待办）、`/ahac:experience ...`（分层经验）、`/ahac:report`（只读迭代报告，含健康检查）、`/ahac:lint`（零 token 确定性体检）、`/ahac:revert <imp_id>`、`/ahac:uninstall [--revert-all] [--purge]`。
 
 ## Codex 等其它 agent 使用方式
 
@@ -85,7 +85,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
   python .harness/scripts/ahac.py <命令>
   ```
 
-  常用：`scan`、`setup --goal "..."`、`capabilities --verify`、`evidence add --cmd "..." --tag ...`、`plans check|archive`、`experience add|lookup|hit|promote|demote|list`、`context`、`transcript extract`（可选、默认关闭）、`apply --candidate ...`、`verify <id>`、`revert <id>`、`value list|recheck`、`report`、`status`、`uninstall`。也可直接说「ahac <子命令>」让 agent 按 `AGENTS.md` 执行。
+  常用：`scan`、`setup --goal "..."`、`capabilities --verify`、`evidence add --cmd "..." --tag ...`、`plans check|archive`、`experience add|lookup|hit|promote|demote|list`、`context`、`transcript extract`（可选、默认关闭）、`apply --candidate ...`、`verify <id>`、`revert <id>`、`value list|recheck`、`lint`、`report`、`status`、`uninstall`。也可直接说「ahac <子命令>」让 agent 按 `AGENTS.md` 执行。
 - **能力边界**：plans、证据、经验、价值分与报告流程与 Claude Code 完全一致；Claude Code 独有 `/ahac:<命令>` 补全与 Stop/SessionEnd **自动 hook 观测**。Codex 等**没有自动 hook**，会话信号/证据需由用户指示或手动执行 `ahac evidence add` 等落盘（可选 `--reminders` 的 SessionStart 提醒也仅对 Claude Code 生效）。
 - **提示**：若希望其它项目也便于手工使用 `setup`，可先 `git clone` 本仓库或在目标项目内运行 `python <skill 目录>/scripts/ahac.py setup`；setup 后项目内 `.harness/scripts/` 已自带完整副本。
 
@@ -103,6 +103,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 | 管理经验库（查阅提权/升常驻/降级） | `/ahac:experience ...` |
 | 看改进价值分 / 周期复检回滚建议 | `/ahac:value list` / `/ahac:value recheck` |
 | 生成只读迭代报告 | `/ahac:report` |
+| 零 token 体检（断链/格式/预算/密钥/重复/goal 冲突） | `/ahac:lint` |
 | 归档已校验通过/中止的待办 | `/ahac:archive` |
 | 回滚某次改进 / 拆除 ahac | `/ahac:revert <imp_id>` / `/ahac:uninstall` |
 
@@ -122,7 +123,8 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 | `ahac verify <imp_id> [--json]` | 按价值分与绑定指标给出验证结论（verified-effective / provisional / no-data 等） |
 | `ahac revert <imp_id> [--force] [--json]` | 按快照回滚改进；文件漂移默认拒绝，`--force` 才覆盖 |
 | `ahac value <list\|recheck> [--json]` | 净价值表；周期复检（标 stale、回滚/裁剪建议） |
-| `ahac report [--out <文件>] [--json]` | 只读生成 Markdown 迭代报告（指标基线 vs 最新、价值分表、ROI） |
+| `ahac report [--out <文件>] [--json]` | 只读生成 Markdown 迭代报告（指标基线 vs 最新、价值分表、ROI、健康检查 ahac lint） |
+| `ahac lint [--json] [--strict]` | 零 token 确定性体检（只读、不联网）：断链、frontmatter/触发词/正文行数、plans 格式、INDEX 孤儿、上下文预算与常驻经验条数、疑似密钥/个人路径、重复、goal 冲突提示；默认 error→1/仅 warning→0，`--strict` 警告也返回 1 |
 | `ahac status [--json]` | 一行状态摘要 |
 | `ahac hook <stop\|session-end\|session-start>` | hook 入口（也可直接运行 `.harness/scripts/observe_hook.py`；`observe_hook.py` 对 SessionStart 输出 `additionalContext`，无提醒时静默） |
 | `ahac uninstall [--revert-all] [--purge]` | 移除 hook、恢复 settings、移除指令区块与命令；默认保留 `.harness/` |
@@ -136,14 +138,14 @@ code/ahac/                        # 独立仓库（Claude Code 插件 + 自带 m
 ├── .claude-plugin/
 │   ├── plugin.json               # 插件清单
 │   └── marketplace.json          # marketplace 清单（/plugin marketplace add ssk-wh/ahac）
-├── commands/                     # /ahac:<命令>（有补全）：help/setup/evolve/issue/capabilities/experience/value/report/archive/revert/uninstall
+├── commands/                     # /ahac:<命令>（有补全）：help/setup/evolve/issue/capabilities/experience/value/report/lint/archive/revert/uninstall
 ├── skills/ahac/
 │   ├── SKILL.md                  # skill 入口：模式路由与硬规则
 │   ├── references/               # 协议与参考文档（setup/evolve/issue/capabilities/experience/metrics/value/patterns/schemas/self-learning）
 │   ├── scripts/
-│   │   ├── ahac.py               # CLI 入口（15 个子命令）
+│   │   ├── ahac.py               # CLI 入口（16 个子命令）
 │   │   ├── observe_hook.py       # 观测 hook 独立入口（失败静默）
-│   │   └── lib/                  # 核心实现：paths/ledger/scan/setup_cmd/observe/capabilities/evidence/plans_cmd/experience/metrics/value/improve/report
+│   │   └── lib/                  # 核心实现：paths/ledger/scan/setup_cmd/observe/capabilities/evidence/plans_cmd/experience/metrics/value/improve/report/lint
 │   ├── templates/                # setup 生成物模板（goal/config/agents-block/ahac-command/capability-skill/plans-todo）
 │   └── tests/                    # unittest 测试（含端到端 fixture 测试）
 ├── install.py                    # 非插件安装脚本（复制 skill 到 ~/.claude/skills/ahac）

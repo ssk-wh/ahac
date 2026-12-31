@@ -10,7 +10,7 @@
       "name": "ahac",
       "source": "./",
       "description": "一键为所选项目搭建适合它的自我学习、自我迭代 harness 工程：轻观测 hook + 显式进化命令 + 度量台账，改进带证据可回滚、经验可沉淀并按指标验证。",
-      "version": "1.0.8",
+      "version": "1.0.9",
       "author": {
         "name": "pcfan"
       },

@@ -1,5 +1,5 @@
 ---
-description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolve / issue / capabilities / experience / value / report / archive / revert / uninstall）；插件方式安装后推荐直接用 /ahac:<命令>（有补全）
+description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolve / issue / capabilities / experience / value / report / lint / archive / revert / uninstall）；插件方式安装后推荐直接用 /ahac:<命令>（有补全）
 ---
 
 <!-- ahac:generated -->
@@ -14,7 +14,8 @@ description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolv
 - `capabilities [--verify]`：识别构建/运行/调试/测试能力 skill，复用已有，缺才生成并实测。
 - `experience [add|lookup|hit|list|promote|demote] <slug>`：分层经验——登记、查阅提权、命中、升为常驻规则、降级。
 - `value [list|recheck]`：查看改进/经验的价值分；`recheck` 周期复检标 stale 并给回滚/降级/裁剪建议。
-- `report`：生成只读迭代报告（指标基线对比、价值分表、经验净价值、harness ROI）。
+- `report`：生成只读迭代报告（指标基线对比、价值分表、经验净价值、harness ROI、健康检查 ahac lint）。
+- `lint`：零 token 确定性体检（只读、不联网）：断链、frontmatter/触发词/正文行数、plans 格式、INDEX 孤儿、上下文预算、疑似密钥/个人路径、重复与 goal 冲突；`--json`/`--strict`。
 - `archive`：把 `status: checked/aborted` 的 `plans/` 待办连同同名附件目录归档到 `plans/已归档/`；`done` 留在 `plans/` 等待校验（置 `checked` 需固化校验证据到持久位置，禁止临时目录）。
 - `revert <imp_id>`：按快照回滚某项改进（文件漂移默认拒绝，`--force` 覆盖）。
 - `uninstall [--revert-all] [--purge]`：移除 ahac 注入的 hooks 与指令区块；默认保留台账与改进。

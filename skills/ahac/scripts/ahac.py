@@ -29,6 +29,7 @@ from lib import (  # noqa: E402
     improve as improve_mod,
     report as report_mod,
     transcript_extract as transcript_extract_mod,
+    lint as lint_mod,
 )
 
 COMMANDS = [
@@ -48,6 +49,7 @@ COMMANDS = [
     "status",
     "hook",
     "transcript",
+    "lint",
 ]
 
 # 子命令 -> 处理函数；签名 (args: argparse.Namespace) -> int。
@@ -69,6 +71,7 @@ HANDLERS["report"] = report_mod.run
 HANDLERS["status"] = metrics_mod.run_status
 HANDLERS["hook"] = observe_mod.run_hook_cli
 HANDLERS["transcript"] = transcript_extract_mod.run_cli
+HANDLERS["lint"] = lint_mod.run
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -221,6 +224,12 @@ def build_parser() -> argparse.ArgumentParser:
                 type=int,
                 default=None,
                 help="最多读取的最近会话数（缺省取 config.evolve.transcript_extract.max_sessions）",
+            )
+        elif name == "lint":
+            sp.add_argument(
+                "--strict",
+                action="store_true",
+                help="把警告也视为失败（默认仅错误返回非 0；警告返回 0）",
             )
     return parser
 

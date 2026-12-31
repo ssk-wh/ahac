@@ -132,7 +132,7 @@ class DocsContractTests(unittest.TestCase):
                      plugin_root / ".claude-plugin" / "marketplace.json"):
             self.assertTrue(path.is_file(), "缺少插件清单: {}".format(path))
         expected = {"help", "setup", "evolve", "issue", "capabilities", "experience",
-                    "value", "report", "archive", "revert", "uninstall"}
+                    "value", "report", "archive", "revert", "uninstall", "lint"}
         cmds_dir = plugin_root / "commands"
         found = {p.stem for p in cmds_dir.glob("*.md")}
         self.assertEqual(found, expected)

@@ -3,7 +3,8 @@
 - ``build(root, now=None, label_fixture=False) -> str``：聚合指标（基线 vs 最新）、
   改进价值分表（含 provisional/stale 与复检建议）、经验净价值 Top（仅 INDEX 摘要，
   不含详情正文）、常驻上下文体积与预算、摩擦 Top / 待办停滞 / 迭代健康度、
-  harness ROI（只报事实、不编造工时节省）与下一步建议。
+  harness ROI（只报事实、不编造工时节省）、下一步建议与健康检查（ahac lint，
+  只读复用确定性体检结果、展示汇总与 Top 问题）。
 - ``write(root, path) -> Path``：把报告写入 Markdown 文件。
 - CLI：``ahac report [--out FILE] [--json]``。
 
@@ -19,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import ledger, metrics, value as value_mod
+from . import ledger, lint as lint_mod, metrics, value as value_mod
 
 HARNESS_REL = ".harness"
 STATE_REL = ".harness/state.json"
@@ -32,6 +33,7 @@ DEFAULT_CONTEXT_BUDGET = 8000
 DEFAULT_PROMOTE = 3.0
 TOP_N = 5
 MAX_EXPERIENCE_ROWS = 10
+MAX_LINT_ISSUES = 10
 
 INTEGER_METRICS = frozenset(
     {"always_context_chars", "repeat_error_sessions", "manual_step_repeat"}
@@ -953,6 +955,49 @@ def _next_steps_section(
     return lines
 
 
+def _lint_section(lint_result: Dict[str, Any]) -> List[str]:
+    """「健康检查（ahac lint）」章节：只读复用 lint 结果，展示汇总与 Top 问题。"""
+    summary = lint_result.get("summary") if isinstance(lint_result.get("summary"), dict) else {}
+    errors = _safe_int(summary.get("errors"))
+    warnings = _safe_int(summary.get("warnings"))
+    checked = _safe_int(summary.get("checked"))
+    issues = lint_result.get("issues") if isinstance(lint_result.get("issues"), list) else []
+    lines = ["## 9. 健康检查（ahac lint）", ""]
+    if not issues:
+        lines.append(
+            "- 体检结果：未发现问题（错误 0 / 警告 0，检查文件 {} 个；只读、零 token）".format(
+                checked
+            )
+        )
+    else:
+        lines.append(
+            "- 体检结果：错误 {} 条 / 警告 {} 条（检查文件 {} 个；只读、零 token）".format(
+                errors, warnings, checked
+            )
+        )
+        shown = issues[:MAX_LINT_ISSUES]
+        lines.append(
+            "- 问题 Top（最多 {} 条，共 {} 条；完整列表运行 `ahac lint`）：".format(
+                MAX_LINT_ISSUES, len(issues)
+            )
+        )
+        for item in shown:
+            if not isinstance(item, dict):
+                continue
+            lines.append(
+                "  - [{}] {} {}：{}".format(
+                    _cell(item.get("severity") or "-"),
+                    _cell(item.get("code") or "-"),
+                    _cell(item.get("path") or "-"),
+                    _cell(item.get("message") or "-"),
+                )
+            )
+    lines.append(
+        "- 提示：运行 `ahac lint` 查看完整体检与修复建议（`--json` 结构化输出，`--strict` 警告也返回非 0）。"
+    )
+    return lines
+
+
 # ---------------------------------------------------------------------------
 # 公开 API
 # ---------------------------------------------------------------------------
@@ -970,6 +1015,7 @@ def build(
     promote = _promote_threshold(root_p)
 
     comp = metrics.compute(root_p, now=now_dt)
+    lint_result = lint_mod.lint(root_p, now=now_dt)
     vals = value_mod.list_values(root_p, now=now_dt)
     recheck_result = value_mod.recheck(root_p, now=now_dt, dry_run=True)
     latest = metrics.latest_improvements(root_p)
@@ -993,6 +1039,7 @@ def build(
             root_p, state, comp, latest, experiences, limit, baseline, promote
         ),
         _next_steps_section(comp, latest, vals, recheck_result, limit, baseline),
+        _lint_section(lint_result),
     ]
     for section in sections:
         lines.extend(section)

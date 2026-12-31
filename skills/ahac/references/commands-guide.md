@@ -16,7 +16,8 @@
 | 继续之前登记或没做完的待办 | `/ahac:issue 继续 plans/<文件>` | 读待办「当前状态 / 下一步」接着做 |
 | 整理/查阅经验（高频经验升常驻规则等） | `/ahac:experience ...` | add / lookup / hit / promote / demote / list |
 | 想知道哪些改进真正划算、哪些该回滚 | `/ahac:value list` / `/ahac:value recheck` | 价值分表；周期复检标 `stale` 并给回滚/降级/裁剪建议 |
-| 想看整体进展与效果（给领导/自己看） | `/ahac:report` | 只读 Markdown 报告：指标基线对比、价值分表、经验净价值、ROI |
+| 想看整体进展与效果（给领导/自己看） | `/ahac:report` | 只读 Markdown 报告：指标基线对比、价值分表、经验净价值、ROI、健康检查（ahac lint） |
+| 想确认 harness 知识库是否健康（断链、过期格式、超预算、疑似密钥、重复、goal 冲突）或在 CI 里做体检 | `/ahac:lint` | 零 token 确定性体检：输出结构化问题列表与退出码（只读、不联网、不改文件） |
 | 待办已校验通过/中止了，想收进归档 | `/ahac:archive` | 把 `checked`/`aborted` 待办连同同名附件目录移到 `plans/已归档/` |
 | 某次改进应用后不满意/导致回归 | `/ahac:revert <imp_id>` | 按快照恢复受影响文件（文件被后续改过默认拒绝） |
 | 不想再用 ahac，想干净拆除 | `/ahac:uninstall` | 移除 hook、恢复 settings、移除 `AGENTS.md` 区块（默认保留 `.harness/` 与改进） |
@@ -64,7 +65,8 @@
   4. `ahac apply`：快照受影响文件到 `snapshots/<id>/`、写 `patches/<id>.patch`、记录 baseline 与 `applied_at`；
   5. 到期（默认应用后 4 个真实会话）`ahac verify <id>`：按价值分给出 `verified-effective` / `provisional` / `verified-ineffective` / `no-data`；无效建议并执行 `ahac revert`；
   6. 整理经验（`experience lookup/hit/promote/demote`）、归档已校验待办（`plans archive`）、`value recheck`（标 stale / 预算裁剪建议）；
-  7. `ahac report` 输出摘要报告；跨项目通用经验写 `generalizations.md` 待 curate。
+  7. `ahac lint` 收尾体检（只读、零 token）：问题列入候选改进或提醒用户，不自动改文件；
+  8. `ahac report` 输出摘要报告（含健康检查章节）；跨项目通用经验写 `generalizations.md` 待 curate。
 - **不该用**：具体某个 bug 的修复走 `/ahac:issue`；只想看报告用 `/ahac:report`；不想被打扰时不要运行（运行本身需要你触发）。
 
 ### `/ahac:issue <描述>` —— 问题跟进（两种用法）
@@ -100,8 +102,15 @@
 ### `/ahac:report [--out <文件>]` —— 只读迭代报告
 
 - **什么时候用**：看整体效果；向他人汇报；evolve 收尾摘要。
-- **会发生什么**：只读生成 Markdown：概览（代数/会话数/上下文预算）、指标基线 vs 最新（原始计数+n）、价值分表（全部状态含 no-data/reverted/stale 与建议）、经验净价值 Top（仅摘要）、上下文体积与预算、摩擦 Top/待办停滞/迭代健康度、harness ROI（机制成本 vs 指标变化，只报事实不编工时）、下一步建议。`--out` 写文件；`--json` 输出结构化。
+- **会发生什么**：只读生成 Markdown：概览（代数/会话数/上下文预算）、指标基线 vs 最新（原始计数+n）、价值分表（全部状态含 no-data/reverted/stale 与建议）、经验净价值 Top（仅摘要）、上下文体积与预算、摩擦 Top/待办停滞/迭代健康度、harness ROI（机制成本 vs 指标变化，只报事实不编工时）、下一步建议、健康检查（ahac lint：错误/警告数与 Top 问题）。`--out` 写文件；`--json` 输出结构化。
 - **不该用**：想改数据/应用改进请用 evolve/value recheck；report 绝不写台账。
+
+### `/ahac:lint` —— 零 token 确定性体检
+
+- **什么时候用**：怀疑规则/经验/生成 skill 有断链、格式过期、超预算、疑似密钥/个人路径、重复或与 goal 红线冲突；`evolve` 收尾自动跑一次；也可在 CI 脚本用 `--strict` 把关。
+- **输入**：无参数；可选 `--json`（结构化 `{issues, summary}` 与退出码）、`--strict`（警告也返回非 0）、`--root <项目根>`。
+- **会发生什么**：只读、零 token、不联网、不修改任何文件，确定性检查：`ref-missing`（规则/生成 skill/经验/INDEX/patterns 的本地链接、反引号相对路径、经验 backlink 缺失）、`frontmatter-invalid`（经验必填字段/slug/status、生成 skill 的 name/description）、`description-trigger`/`skill-size`（生成 skill 描述触发词与正文 >500 行）、`plan-invalid`（`plans/` 顶层待办未过 `plans check`）、`index-orphan`/`index-missing`（INDEX 与经验文档不一致）、`context-budget`/`rules-cap`（常驻上下文超预算、常驻经验超条数上限）、`secret-or-path`（疑似密钥/个人绝对路径，消息只回显掩码）、`duplicate-entry`/`duplicate-pattern`/`duplicate-skill`（重复经验/模式/skill 名）、`goal-conflict`（规则/生成 skill 命中 goal 红线关键词且无否定词的保守提示）。默认有 error 返回 1、仅 warning 返回 0；`--strict` 警告也返回 1。
+- **不该用**：不要期待它自动修复——问题需按正常流程（编辑规则/经验、`ahac experience`、`ahac plans check`、`revert` 等）处理；它不是模型评审（零 token、只做确定性检查）。
 
 ### `/ahac:archive` —— 归档待办
 
@@ -123,7 +132,7 @@
 
 ## 常见组合路径
 
-- **新项目首次接入**：`/ahac:setup` → `/ahac:capabilities --verify` → 干活 → `/ahac:evolve` → `/ahac:report`
+- **新项目首次接入**：`/ahac:setup` → `/ahac:capabilities --verify` → 干活 → `/ahac:evolve` → `/ahac:report`（evolve 收尾自动跑 `ahac lint`）
 - **修一个 bug**：`/ahac:issue <描述>`（或先 `只建档` 稍后 `继续`）→ 完成 `checked` → `/ahac:archive` → 经验沉淀（`/ahac:experience add` 或 `/ahac:evolve`）
 - **攒了一段想沉淀**：`/ahac:evolve` → 看 `/ahac:report` → 不划算的 `/ahac:value recheck` + `/ahac:revert`
 - **跨平台/构建类需求**：`/ahac:issue` 建档时写清"构建脚本或明确构建命令 + 真实构建环境 + 期望产物路径"，按端拆任务；每端 `evidence add --cmd ... --artifact <产物>`；未实跑端置 `needs-manual-verify`，不得 `checked`。

@@ -1294,7 +1294,7 @@ def _render_skill(root: Path, entry: Dict[str, Any]) -> str:
     name = str(entry.get("name") or "")
     source = str(entry.get("source") or "")
     command = str(entry.get("command") or "")
-    description = "本项目{}能力（{}）：由 ahac 根据 {} 自动识别生成。".format(
+    description = "Use when 需要本项目{}能力（{}）时使用：由 ahac 根据 {} 自动识别生成。".format(
         label, kind, source or "项目清单"
     )
     values = {

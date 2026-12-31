@@ -2,7 +2,7 @@
 
 仅在用户主动输入 `/ahac evolve`（或说「ahac 回顾 / 复盘」）时执行。日常开发会话不自动跑回顾。目标：基于观测信号与 goal，产出带证据的候选改进，低风险自动应用、高风险确认，到期按价值分验证，无效回滚，整理经验与预算，并给出报告摘要。
 
-> 约定：下文 `ahac apply` / `ahac verify` / `ahac revert` / `ahac context` / `ahac transcript extract` / `ahac plans archive` / `ahac experience` / `ahac value recheck` / `ahac report` 均指 `python .harness/scripts/ahac.py <子命令>`。
+> 约定：下文 `ahac apply` / `ahac verify` / `ahac revert` / `ahac context` / `ahac transcript extract` / `ahac plans archive` / `ahac experience` / `ahac value recheck` / `ahac lint` / `ahac report` 均指 `python .harness/scripts/ahac.py <子命令>`。
 >
 > 多 agent：Claude Code 用 `/ahac:evolve` 触发；Codex 等读取 `AGENTS.md` 的 agent 由用户指示（或按 `AGENTS.md` 约定）直接运行同一套 CLI 子命令，回顾/证据/改进/验证流程一致，但无自动 hook 观测（会话聚合信号需手工记录或由 `ahac evidence add` 补充）。
 
@@ -137,15 +137,22 @@ python .harness/scripts/ahac.py value recheck [--json]
 
 对 `applied`/`provisional`/`verified-effective` 重算价值；净价值 ≤0 或已无效者追加 `stale` 记录并给出 `revert_suggestions`（价值升序）、`exp_suggestions`（经验降级）、`budget`（常驻上下文与预算）、`trim_suggestions`（先降级低价值经验，超预算再回滚低价值改进）。详情见 [value.md](value.md)。
 
-## 11. skill-pattern 与报告收尾
+## 11. skill-pattern、收尾体检与报告
 
 - 跨项目通用经验写入 `.harness/ledger/generalizations.md`，每行：
   `- YYYY-MM-DD HH:MM:SS <模式>（evidence: <路径/id>）`（详见 [self-learning.md](self-learning.md)）。
 - 按需更新 `.harness/state.json` 的 `iteration`、`last_evolve`、`sessions_since_evolve`（CLI 不自动改这些字段；由协议流程更新）。
+- **收尾自动体检（只读、零 token）**：本轮收尾运行一次
+
+  ```bash
+  python .harness/scripts/ahac.py lint [--json]
+  ```
+
+  检查断链、经验/生成 skill frontmatter、生成 skill 描述触发词与正文行数、`plans/` 待办格式、INDEX 孤儿/缺失、常驻上下文预算与常驻经验条数、疑似密钥/个人路径、重复条目/模式/skill 名、规则与 goal 红线冲突提示（问题代码见 [schemas.md](schemas.md) 第 12 节）。**lint 本身只读、零网络、零模型调用、不修改任何文件**；发现的 error / warning 列入本轮候选改进（带证据）或向用户提醒（如断链/孤儿/密钥/超预算/重复/冲突），由用户确认后再按正常 `apply`/`revert` 流程处理，不自动改规则、经验或 skill。`--strict` 可让警告也返回非 0（供 CI/脚本使用）。
 - 生成本轮一句话摘要：
 
 ```bash
 python .harness/scripts/ahac.py report [--json]
 ```
 
-报告只读生成，汇总指标基线 vs 最新、价值分表、经验净价值、摩擦 Top、ROI 事实与下一步建议；向用户输出简短摘要（本轮应用/验证/回滚/归档数量与关键指标变化）。不编造工时节省。
+报告只读生成，汇总指标基线 vs 最新、价值分表、经验净价值、摩擦 Top、ROI 事实、下一步建议与「健康检查（ahac lint）」章节；向用户输出简短摘要（本轮应用/验证/回滚/归档数量与关键指标变化、lint 错误/警告数）。不编造工时节省。
