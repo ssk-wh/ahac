@@ -11,14 +11,14 @@
 | 忘了有哪些命令、各是干嘛的 | `/ahac:help` | 打印命令速查表 + 当前 `.harness/` 状态（只读） |
 | 想知道项目怎么构建/运行/测试，或换机器后要重新实测 | `/ahac:capabilities` | 识别/复用/生成能力 skill 并实测（`--verify`） |
 | 刚干完一段活，想让它复盘并沉淀改进/经验 | `/ahac:evolve` | 回顾会话与台账 → 带证据/指标的改进候选 → 应用/验证 → 汇总 |
-| 遇到 bug / 失败命令 / 用户报障（**要马上修**） | `/ahac:issue <描述>` | 建 `plans/` 待办 → 逐项修复验证 → `checked` 归档 |
+| 遇到 bug / 失败命令 / 用户报障（**要马上修**） | `/ahac:issue <描述>` | 建 `plans/` 待办 → 逐项修复验证 → 固化证据置 `completed` 归档 |
 | 只是想把问题记下来，**现在不修** | `/ahac:issue 只建档 <描述>` | 只建固定格式 `plans/` 待办（`draft`），不跑证据不修改 |
 | 继续之前登记或没做完的待办 | `/ahac:issue 继续 plans/<文件>` | 读待办「当前状态 / 下一步」接着做 |
 | 整理/查阅经验（高频经验升常驻规则等） | `/ahac:experience ...` | add / lookup / hit / promote / demote / list |
 | 想知道哪些改进真正划算、哪些该回滚 | `/ahac:value list` / `/ahac:value recheck` | 价值分表；周期复检标 `stale` 并给回滚/降级/裁剪建议 |
 | 想看整体进展与效果（给领导/自己看） | `/ahac:report` | 只读 Markdown 报告：指标基线对比、价值分表、经验净价值、ROI、健康检查（ahac lint） |
 | 想确认 harness 知识库是否健康（断链、过期格式、超预算、疑似密钥、重复、goal 冲突）或在 CI 里做体检 | `/ahac:lint` | 零 token 确定性体检：输出结构化问题列表与退出码（只读、不联网、不改文件） |
-| 待办已校验通过/中止了，想收进归档 | `/ahac:archive` | 把 `checked`/`aborted` 待办连同同名附件目录移到 `plans/已归档/` |
+| 待办已校验通过/中止了，想收进归档 | `/ahac:archive` | 把 `completed`/`aborted` 待办连同同名附件目录移到 `plans/已归档/` |
 | 某次改进应用后不满意/导致回归 | `/ahac:revert <imp_id>` | 按快照恢复受影响文件（文件被后续改过默认拒绝） |
 | 不想再用 ahac，想干净拆除 | `/ahac:uninstall` | 移除 hook、恢复 settings、移除 `AGENTS.md` 区块（默认保留 `.harness/` 与改进） |
 
@@ -73,10 +73,10 @@
 
 - **用法 A：只建档（登记待办，不执行）**
   - 触发：`/ahac:issue 只建档 <描述>` 或「只建待办 / 先登记，不修」。
-  - 会发生什么：按固定格式创建 `plans/YYYYMMDD-简述.md`（四字段 frontmatter、固定章节、`任务` 为两列表格「任务项」「验收标准」且完成标记用 `[✓]` 对勾 / `[ ]`、验收标准写明实际材料证明、进展行 `- YYYY-MM-DD HH:MM:SS`），状态 `draft`（或 `in_progress`），写明复现线索/下一步与验收口径；**不跑证据、不改代码、不归档**；告知你待办路径与继续方式。
+  - 会发生什么：按固定格式创建 `plans/YYYYMMDD-简述.md`（四字段 frontmatter、固定章节、`任务` 为两列表格「任务项」「验收标准」且完成标记用 `[✓]` 对勾 / `[ ]`、验收标准写明实际材料证明、`进展` 行为 `- yyMMdd HH:mm:ss {标识}{一句话结论}：{详细说明}` 且详细说明 ≤150 字符），状态 `draft`（或 `in_progress`），写明复现线索/下一步与验收口径；**不跑证据、不改代码、不归档**；告知你待办路径与继续方式。
 - **用法 B：立即执行（默认）**
   - 触发：`/ahac:issue <描述>`、`/ahac:issue 执行 <描述>`、或 `/ahac:issue 继续 plans/<文件>`。
-  - 会发生什么：① 先建待办（固定格式）；② `evidence add` 落复现/修复前失败证据；③ 定位并修复（实时把任务表格对应行的 `[ ]` 改为 `[✓]` 并追加带时间戳进展）；④ 落修复后证据；⑤ 构建类验收必须 `exit_code=0` 且用 `--artifact` 检测到产物存在，部署类核对部署路径的新版本（版本号/哈希/时间戳）并留证据，界面/文字类留修复前后对比截图，跨平台需求按端拆行并两端各自证据；⑥ 验证通过置 `completed` → `checked`（固化持久证据，禁止临时目录），实测不了置 `needs-manual-verify`；⑦ 通知 `plans archive` 归档（`checked`/`aborted`）。
+  - 会发生什么：① 先建待办（固定格式）；② `evidence add` 落复现/修复前失败证据；③ 定位并修复（实时把任务表格对应行的 `[ ]` 改为 `[✓]` 并追加带 `yyMMdd HH:mm:ss` 时间戳、`✅`/`❌`/`ℹ️` 标识、一句话结论与 ≤150 字符详细说明的进展行）；④ 落修复后证据；⑤ 构建类验收必须 `exit_code=0` 且用 `--artifact` 检测到产物存在，部署类核对部署路径的新版本（版本号/哈希/时间戳）并留证据，界面/文字类留修复前后对比截图，跨平台需求按端拆行并两端各自证据；⑥ 任务表全部 `[✓]` 且固化持久证据（禁止临时目录）后置 `completed`（终态），实测不了置 `need-manual-verify`；⑦ 通知 `plans archive` 归档（`completed`/`aborted`）。
 - **不该用**：只是普通聊天/咨询不要建待办；已有待办别重复新建，用「继续」。
 
 ### `/ahac:experience <add|lookup|hit|list|promote|demote>` —— 经验库
@@ -114,8 +114,8 @@
 
 ### `/ahac:archive` —— 归档待办
 
-- **什么时候用**：待办已 `status: checked`（校验通过且固化非临时目录持久证据）或 `aborted`（写明原因）；`completed` 还在等校验时不要归档。
-- **会发生什么**：先 `plans check` 校验固定格式/任务表格与验收材料证明/验证记录/构建产物/跨平台任务拆分与证据；通过后把 `plans/<待办>.md` 连同同名附件目录 `plans/<去 .md 名>/` 一起移入 `plans/已归档/`（重名自动加后缀，不覆盖）；不合格拒绝并输出原因；`completed`/`in_progress` 留在 `plans/`。
+- **什么时候用**：待办已 `status: completed`（终态：校验通过且固化非临时目录持久证据、任务表全部 `[✓]`）或 `aborted`（写明原因）；`need-manual-verify`/`in_progress`/`draft` 不要归档。
+- **会发生什么**：先 `plans check` 校验固定格式/任务表格与验收材料证明/进展行格式/验证记录/构建产物/跨平台任务拆分与证据；通过后把 `plans/<待办>.md` 连同同名附件目录 `plans/<去 .md 名>/` 一起移入 `plans/已归档/`（重名自动加后缀，不覆盖）；不合格拒绝并输出原因；`need-manual-verify`/`in_progress`/`draft` 留在 `plans/`。
 - **不该用**：待办未完成时归档；需要先补证据/修格式时。
 
 ### `/ahac:revert <imp_id>` —— 回滚改进
@@ -133,6 +133,6 @@
 ## 常见组合路径
 
 - **新项目首次接入**：`/ahac:setup` → `/ahac:capabilities --verify` → 干活 → `/ahac:evolve` → `/ahac:report`（evolve 收尾自动跑 `ahac lint`）
-- **修一个 bug**：`/ahac:issue <描述>`（或先 `只建档` 稍后 `继续`）→ 完成 `checked` → `/ahac:archive` → 经验沉淀（`/ahac:experience add` 或 `/ahac:evolve`）
+- **修一个 bug**：`/ahac:issue <描述>`（或先 `只建档` 稍后 `继续`）→ 固化证据置 `completed` → `/ahac:archive` → 经验沉淀（`/ahac:experience add` 或 `/ahac:evolve`）
 - **攒了一段想沉淀**：`/ahac:evolve` → 看 `/ahac:report` → 不划算的 `/ahac:value recheck` + `/ahac:revert`
-- **跨平台/构建类需求**：`/ahac:issue` 建档时写清"构建脚本或明确构建命令 + 真实构建环境 + 期望产物路径"，任务表格按端拆行，验收标准写真实构建 `exit_code=0` 且检测到产物；每端 `evidence add --cmd ... --artifact <产物>`；未实跑端置 `needs-manual-verify`，不得 `checked`。
+- **跨平台/构建类需求**：`/ahac:issue` 建档时写清"构建脚本或明确构建命令 + 真实构建环境 + 期望产物路径"，任务表格按端拆行，验收标准写真实构建 `exit_code=0` 且检测到产物；每端 `evidence add --cmd ... --artifact <产物>`；未实跑端置 `need-manual-verify`，不得 `completed`。

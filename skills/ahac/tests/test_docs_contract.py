@@ -197,7 +197,7 @@ class DocsContractTests(unittest.TestCase):
     def test_issue_two_modes_and_fixed_todo_format_documented(self) -> None:
         plugin_root = AHAC_ROOT.parent.parent
         issue_cmd = _read(plugin_root / "commands" / "issue.md")
-        for token in ("只建档", "立即执行", "不开始修复", "needs-manual-verify", "plans/YYYYMMDD"):
+        for token in ("只建档", "立即执行", "不开始修复", "need-manual-verify", "plans/YYYYMMDD"):
             self.assertIn(token, issue_cmd)
         proto = _read(REF_DIR / "issue-protocol.md")
         for token in ("模式 A", "只建档", "模式 B", "立即执行", "判定规则", "templates/plans-todo.md"):
@@ -210,14 +210,16 @@ class DocsContractTests(unittest.TestCase):
             "type:", "status:", "priority:", "created:",
             "## 背景", "## 目标", "## 设计", "## 任务",
             "| 任务项 | 验收标准 |", "| --- | --- |", "[ ]", "[✓]",
-            "completed",
+            "completed", "need-manual-verify",
             "## 验证", "## 当前状态 / 下一步", "## 进展",
+            "✅创建待办", "{{datetime}}", "150",
         ):
             self.assertIn(token, tpl)
         schemas = _read(REF_DIR / "schemas.md")
         for token in (
             "仅允许", "P0|P1|P2", "bug|feature|chore|docs", "任务项", "验收标准",
-            "顶格", "completed", "[✓]",
+            "顶格", "completed", "[✓]", "need-manual-verify",
+            "yyMMdd HH:mm:ss", "✅", "❌", "ℹ️", "150",
         ):
             self.assertIn(token, schemas)
 
@@ -225,7 +227,7 @@ class DocsContractTests(unittest.TestCase):
         checks = {
             "setup-protocol.md": ["--dry-run", "--force", "--revert-all", "--purge", "ahac setup", "AGENTS.md", "Codex"],
             "evolve-protocol.md": ["/ahac evolve", "ahac apply", "ahac verify", "ahac revert", "ahac plans archive", "ahac value recheck"],
-            "issue-protocol.md": ["plans/", "ahac evidence add", "ahac plans check", "ahac plans archive", "YYYY-MM-DD HH:MM:SS", "needs-manual-verify"],
+            "issue-protocol.md": ["plans/", "ahac evidence add", "ahac plans check", "ahac plans archive", "yyMMdd HH:mm:ss", "need-manual-verify", "✅", "❌", "ℹ️", "150"],
             "capabilities.md": ["ahac capabilities", "--verify", "<!-- ahac:generated -->", "capability-manifest.json"],
             "experience.md": ["experience", "promote", "demote", "0.5"],
             "metrics.md": ["always_context_chars", "repeat_error_sessions", "ahac context", "ahac status"],

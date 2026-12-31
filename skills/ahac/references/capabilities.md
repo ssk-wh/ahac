@@ -82,7 +82,7 @@ python .harness/scripts/ahac.py capabilities [--verify] [--json]
   - 条目汇总：全部变体实测通过 → `verified: verified`；当前主机已通过但另有平台未实测 → `verified: partial`，`notes` 写明 `当前主机 <host> 已实测；<other> 端未实测，需在对应平台/CI 构建并各自留证据`；当前主机失败/超时 → `inferred` 并在 `notes` 保留失败原因（同时注明未实测端）。
   - 生成的 skill 会同步更新「来源与状态 / 证据」行（`partial` 时状态行写明未实测端）。
 - `capability-manifest.json` 形状：`{"v":1,"skills":[{kind,name,path,status,command,verified,evidence,source,verified_at,notes,platforms:[{platform,command,source,confidence,status,evidence,notes}]}]}`；`status` ∈ `reused|generated`，`verified` ∈ `verified|inferred|unknown|partial`。旧 manifest 条目无 `platforms` 时按单一 `any` 变体兼容处理。
-- 默认中文表格输出：类型 | 名称 | 状态 | 验证 | 证据 | 平台 | 命令；平台列形如 `platforms: windows=verified(<证据id>), linux=untested(需实机/CI)`。任一能力类型含 ≥2 个平台变体或条目为 `partial` 时，输出末尾必须带警告：`跨平台：仅实测当前主机，另一端必须在对应平台实机/CI 验证并留证据；未实测端不得把待办标 checked`；`--json` 输出完整 manifest。
-- `setup` 检测到跨平台脚本对时在结果 `cross_platform_note` 与 CLI 摘要输出提示：`检测到跨平台脚本（build: windows=build_win.bat, linux=build_linux.sh）：capabilities --verify 只实测当前主机；另一端需在对应平台实机/CI 验证并留证据，未实测请勿将待办标 checked`。
+- 默认中文表格输出：类型 | 名称 | 状态 | 验证 | 证据 | 平台 | 命令；平台列形如 `platforms: windows=verified(<证据id>), linux=untested(需实机/CI)`。任一能力类型含 ≥2 个平台变体或条目为 `partial` 时，输出末尾必须带警告：`跨平台：仅实测当前主机，另一端必须在对应平台实机/CI 验证并留证据；未实测端不得把待办标 completed`；`--json` 输出完整 manifest。
+- `setup` 检测到跨平台脚本对时在结果 `cross_platform_note` 与 CLI 摘要输出提示：`检测到跨平台脚本（build: windows=build_win.bat, linux=build_linux.sh）：capabilities --verify 只实测当前主机；另一端需在对应平台实机/CI 验证并留证据，未实测请勿将待办标 completed`。
 
-**不做假**：`verified` 只能来自真实执行 exit 0 的证据；未实测一律 `inferred`（或 reused 的 `unknown`）并显式注明。**跨平台需求必须两端各自实测**：清单/技能里列出两端命令只说明「已识别」，不等于「已实测」；当前主机 `--verify` 只证明当前主机，另一端必须在对应平台实机/CI 构建并各自留持久证据（证据 record 带 `platform`），未实测端不得把待办标 `checked`。后续真实成功使用/issue 验证通过可升级为 `verified`（协议层手工引用证据，或重跑 `--verify`）。
+**不做假**：`verified` 只能来自真实执行 exit 0 的证据；未实测一律 `inferred`（或 reused 的 `unknown`）并显式注明。**跨平台需求必须两端各自实测**：清单/技能里列出两端命令只说明「已识别」，不等于「已实测」；当前主机 `--verify` 只证明当前主机，另一端必须在对应平台实机/CI 构建并各自留持久证据（证据 record 带 `platform`），未实测端不得把待办标 `completed`。后续真实成功使用/issue 验证通过可升级为 `verified`（协议层手工引用证据，或重跑 `--verify`）。

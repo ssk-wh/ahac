@@ -810,7 +810,7 @@ class CrossPlatformSetupWarningTest(unittest.TestCase):
             self.assertIn("build", note)
             self.assertIn("windows=build_win.bat", note)
             self.assertIn("linux=build_linux.sh", note)
-            self.assertIn("未实测请勿将待办标 checked", note)
+            self.assertIn("未实测请勿将待办标 completed", note)
 
             rc, out, err = run_cli(["setup", "--dry-run", "--goal", "目标"], cwd=root)
             self.assertEqual(rc, 0, err)

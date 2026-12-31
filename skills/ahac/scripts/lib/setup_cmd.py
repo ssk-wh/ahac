@@ -951,7 +951,7 @@ def _cross_platform_note(root_path: Path) -> str:
         return ""
     return (
         "检测到跨平台脚本（{}）：capabilities --verify 只实测当前主机；"
-        "另一端需在对应平台实机/CI 验证并留证据，未实测请勿将待办标 checked"
+        "另一端需在对应平台实机/CI 验证并留证据，未实测请勿将待办标 completed"
     ).format("；".join(found))
 
 

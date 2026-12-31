@@ -151,7 +151,7 @@ def _run_observe_hook(root: Path, payload: dict) -> subprocess.CompletedProcess:
     )
 
 
-def _bug_doc(evidence_id: str, status: str = "checked") -> str:
+def _bug_doc(evidence_id: str, status: str = "completed") -> str:
     return (
         "---\n"
         "type: bug\n"
@@ -185,9 +185,9 @@ def _bug_doc(evidence_id: str, status: str = "checked") -> str:
         "已校验通过并归档。\n"
         "\n"
         "## 进展\n"
-        "- 2026-12-30 12:00:00 复现问题并创建待办\n"
-        "- 2026-12-30 12:02:00 修复完成，置 completed 等待校验\n"
-        "- 2026-12-30 12:03:00 校验通过并固化证据，置 checked\n"
+        "- 261230 12:00:00 ✅创建待办：复现问题并登记待办\n"
+        "- 261230 12:02:00 ✅修复并验证：验证通过并固化证据\n"
+        "- 261230 12:03:00 ✅校验通过并完成：已满足归档条件\n"
     ).format(status=status, eid=evidence_id)
 
 
@@ -353,22 +353,22 @@ class E2EFixtureTest(unittest.TestCase):
             self.assertTrue(ev_record.is_file())
             evidence_id = ev["id"]
 
-            # 6) plans：建 bug 待办 completed（留 plans/ 等待校验，不归档）→ checked（固化证据）→ check → archive
+            # 6) plans：建 bug 待办 in_progress（留 plans/ 不归档）→ completed（固化证据，终态）→ check → archive
             bug_md = root / "plans" / "20261230-bug-demo.md"
             attach = root / "plans" / "20261230-bug-demo" / "1.png"
             attach.parent.mkdir(parents=True, exist_ok=True)
             attach.write_bytes(b"\x89PNG\r\n\x1a\n")
 
-            _write_text(bug_md, _bug_doc(evidence_id, status="completed"))
+            _write_text(bug_md, _bug_doc(evidence_id, status="in_progress"))
             rc, out, err = _run(root, env, "plans", "archive", "--dry-run", "--json")
             self.assertEqual(rc, 0, err)
             done_arch = _json(out)
             self.assertEqual(done_arch["archived"], [])
             self.assertEqual(done_arch["refused"], [])
             self.assertIn("plans/20261230-bug-demo.md", done_arch["skipped"])
-            self.assertTrue(bug_md.is_file(), "completed 待办应留在 plans/ 等待校验")
+            self.assertTrue(bug_md.is_file(), "in_progress 待办应留在 plans/ 等待校验")
 
-            _write_text(bug_md, _bug_doc(evidence_id, status="checked"))
+            _write_text(bug_md, _bug_doc(evidence_id, status="completed"))
             rc, out, err = _run(root, env, "plans", "check", "plans/20261230-bug-demo.md", "--json")
             self.assertEqual(rc, 0, out + err)
             check_res = _json(out)

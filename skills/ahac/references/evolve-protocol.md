@@ -111,7 +111,7 @@ python .harness/scripts/ahac.py revert <id> [--force] [--json]
 python .harness/scripts/ahac.py plans archive [--dry-run] [--json]
 ```
 
-把 `plans/` 下 `status` 为 `checked`/`aborted` 且通过校验的待办连同同名附件目录移至 `plans/已归档/`；缺验证记录/固化校验证据或校验证据位于临时目录的拒绝归档并列原因；`completed`（完成等待校验）/`draft`/`in_progress`/`needs-manual-verify` 等其余状态跳过（留在 `plans/` 顶层，不归档）。
+把 `plans/` 下 `status` 为 `completed`/`aborted` 且通过校验的待办连同同名附件目录移至 `plans/已归档/`；缺验证记录/固化校验证据或校验证据位于临时目录的拒绝归档并列原因；`need-manual-verify`/`draft`/`in_progress` 等其余状态跳过（留在 `plans/` 顶层，不归档）。
 
 ## 9. 经验整理
 

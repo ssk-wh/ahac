@@ -293,7 +293,7 @@ setup 写入的默认模板：
 ```markdown
 ---
 type: bug            # bug | feature | chore | docs
-status: in_progress  # draft | in_progress | completed | needs-manual-verify | checked | aborted
+status: in_progress  # draft | in_progress | need-manual-verify | completed | aborted
 priority: P1         # P0 | P1 | P2
 created: 2026-12-30  # YYYY-MM-DD
 ---
@@ -310,10 +310,10 @@ created: 2026-12-30  # YYYY-MM-DD
 ## 验证
 ## 当前状态 / 下一步
 ## 进展
-- 2026-12-30 10:00:00 创建待办
+- 261230 10:00:00 ✅创建待办：已登记背景、目标与任务表
 ```
 
-- frontmatter **仅允许** `type` / `status` / `priority` / `created` 四个字段：缺字段或出现未知字段均报错；允许 YAML 行内 `#` 注释；`type` ∈ `bug|feature|chore|docs`；`status` ∈ `draft|in_progress|completed|needs-manual-verify|checked|aborted`（**旧 `done` 非法**，报 `status 非法`；生命周期 `draft` → `in_progress` → `completed`（完成等待校验）→ `checked`（已校验通过）→ 归档，`aborted` 可直接归档，`needs-manual-verify` 不归档；仅 `checked`/`aborted` 会被归档，`completed` 等其余状态留在 `plans/` 顶层）；`priority` ∈ `P0|P1|P2`；`created` 为真实 `YYYY-MM-DD` 日期；
+- frontmatter **仅允许** `type` / `status` / `priority` / `created` 四个字段：缺字段或出现未知字段均报错；允许 YAML 行内 `#` 注释；`type` ∈ `bug|feature|chore|docs`；`status` ∈ `draft|in_progress|need-manual-verify|completed|aborted`（**旧 `done`、`checked` 与旧写法 `needs-manual-verify` 均非法**，报 `status 非法`；生命周期 `draft` → `in_progress` → `completed`（终态：验证通过并固化校验证据）→ 归档，`aborted` 可直接归档，`need-manual-verify`（无法实测、待人工复验）不归档、人工复验通过并固化证据后再置 `completed` 归档；仅 `completed`/`aborted` 会被归档，`need-manual-verify`/`in_progress`/`draft` 留在 `plans/` 顶层）；`priority` ∈ `P0|P1|P2`；`created` 为真实 `YYYY-MM-DD` 日期；
 - H1 标题 + 固定章节顺序：`背景` → `目标` → `设计` → `任务` → `验证` → `当前状态 / 下一步` → `进展`（`当前状态/下一步` 等价）；未知/重复章节报错；
 - `任务` 为**两列 Markdown 表格**：表头固定「任务项」「验收标准」（`| 任务项 | 验收标准 |`）+ 分隔行（`| --- | --- |`）+ 至少一行数据；每行固定两列；允许省略首尾竖线；章节内非空行（单行 HTML 注释与围栏代码块除外）必须是表格行，旧复选列表 `- [ ] 内容` 或普通文本行报错（提示改为 `| [ ] 任务 | 验收标准 |`）；
 - 任务项列以完成标记开头：`[ ]`（未完成）或 `[✓]`（已完成，U+2713 对勾，**不是 x/❌**），标记后须有非空任务内容；为兼容历史待办，解析器同时接受旧写法 `[x]`/`[X]`/`[✔]` 及单元格内 `- [ ]`/`- [x]` 作为已完成标记（推荐统一用 `[✓]`），`[❌]` 等其它标记报错；
@@ -323,12 +323,16 @@ created: 2026-12-30  # YYYY-MM-DD
   - 构建类（任务项或验收标准提及 `构建`/`build`/`编译`/`compile`）须同时含产物词（`产物`/`artifact`/`生成文件`/`artifact_found`）与实际执行/成功词（`exit_code`/`退出码`/`构建成功`/`编译成功`/`实际构建`/`真实构建`/`执行`/`实测`）；
   - 部署/安装类（`部署`/`deploy`/`安装`/`install`；排除 `安装依赖`/`npm install` 等依赖安装）须含新版本确认：`版本`/`哈希`/`hash`/`校验`/`时间戳`/`路径`/`md5`/`sha256` + `成功`/`一致`/`确认`/`核对`/`比对`/`匹配`/`相同`/`吻合`；
   - 界面/文字类（`界面`/`文字`/`文案`/`UI`/`显示`/`弹窗`/`按钮`/`页面`）须含 `截图`/`录屏`/`对比`（如修复前后对比截图）；
-- `进展` 至少一条记录，每条须顶格以 `- YYYY-MM-DD HH:MM:SS ` 真实时间戳开头（缺 `- ` 前缀、缺时间戳或时间戳非法均报错；缩进续行、空行、单行 `<!-- ... -->` 注释与围栏代码块除外）；
-- `type: bug` + `status: completed|checked` 须有真实验证记录：存在证据 id / `evidence/<id>/record.json` 路径、用户验证关键词（`用户验证`/`验证人`/`验收`/`验证轮次`/`轮次`）+ 明确「通过」（排除`不通过`/`未通过`）、或引用同名附件目录媒体文件（`.png/.jpg/.jpeg/.gif/.webp/.mp4/.mov/.mkv`）；
-- `status: checked`（任意 type）须固化校验证据：`验证` 章节引用存在的 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；且不得引用临时目录路径（`tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`AppData\Local\Temp` 等），否则 `plans check` 报错并拒绝归档。
-- **跨平台待办 `checked` 强制双端证据**：标题 + `背景` + `目标` + `验证` 命中跨平台关键词（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，`验证` 章节引用的已落盘证据记录必须至少包含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失则报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能计入。`status: completed` 的跨平台待办同样要求双端持久证据（报 `跨平台待办 completed 需要 ...`），并不得仍有未勾选的分端任务（否则应置 `needs-manual-verify`）。
-- **跨平台待办任务按端拆分**：标题/`背景`/`目标`/`验证` 命中跨平台需求时，`任务` 表格必须至少有一行 Windows 端任务与一行 Linux 端任务（按任务项列文本匹配，`[ ]`/`[✓]`，两条不同数据行；平台词匹配 `windows|win32|win`、`linux|ubuntu|uos|kylin`，文本仅提 macOS 时至少两条不同平台任务）；缺失报错 `跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）`。`completed`/`checked` 下仍存在未勾选 `[ ]` 的分端任务也报错（应保持 `[ ]` 且整条待办置 `needs-manual-verify`）。
-- **构建类验收 `checked` 须真实构建成功且检测到产物**：标题 + `背景` + `目标` + `任务` + `验证` 命中 `构建|build|编译|compile`（`build` 整词，大小写不敏感）时，`验证` 章节引用的已落盘证据记录至少一条须 `exit_code == 0` 且 `artifact_found == true`（或 `artifacts[]` 有 `exists: true`）；否则报错 `构建验收需要证据：真实构建成功（exit_code=0）且检测到构建产物（evidence add --artifact <产物路径>）；仅有构建脚本/命令清单或 exit 0 无产物不算通过`。跨平台构建类 `checked` 须 Windows 与 Linux 两端各自满足（`platform` 匹配 + `exit_code=0` + 产物存在，缺一端报 `跨平台构建验收...缺少：<端>`）。仅有构建脚本、能力清单、`capabilities --verify` 记录或 exit 0 无产物均不算通过。
+- `进展` 至少一条记录，每条须顶格 `- ` 且严格符合固定格式 `- {datetime} {标识}{一句话结论}：{详细说明}`：
+  - `datetime` 新规范 `yyMMdd HH:mm:ss`（如 `261231 09:05:30`，`%y%m%d %H:%M:%S`）；为兼容历史，解析器同时接受旧 `YYYY-MM-DD HH:MM:SS` 与 `YYYYMMDD HH:mm:ss`（新建一律用新规范）；须为真实日期时间；模板占位符 `{{datetime}}` 跳过时间校验；
+  - 标识 ∈ `✅`（完成/通过，绿色对勾 emoji，任务完成如 `✅已完成任务4`，不要用 √/x）、`❌`（失败/方案不可行，如 `❌方案A不可行`）、`ℹ️`（中性）；
+  - 标识后紧跟非空的一句话结论（建议 ≤40 字），随后必须有 `：`（兼容英文 `:`），之后详细说明非空且 **≤150 字符**（超长报错提示精简）；
+  - 缺 `- ` 前缀、时间戳非法/格式错、缺标识或标识非 ✅/❌/ℹ️、缺一句话结论、缺 `：`、详细说明为空或超过 150 字符均报错；旧格式 `- YYYY-MM-DD HH:MM:SS 创建待办`（无标识/结论/详细说明）不再接受；缩进续行、空行、单行 `<!-- ... -->` 注释与围栏代码块除外；
+- `type: bug` + `status: completed` 须有真实验证记录：存在证据 id / `evidence/<id>/record.json` 路径、用户验证关键词（`用户验证`/`验证人`/`验收`/`验证轮次`/`轮次`）+ 明确「通过」（排除`不通过`/`未通过`）、或引用同名附件目录媒体文件（`.png/.jpg/.jpeg/.gif/.webp/.mp4/.mov/.mkv`）；
+- `status: completed`（任意 type，终态）须固化校验证据：`验证` 章节引用存在的 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；且不得引用临时目录路径（`tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`AppData\Local\Temp` 等），否则 `plans check` 报错并拒绝归档；任务表所有行必须已勾选 `[✓]`（含分端任务），仍有 `[ ]` 时不得 `completed`（应为 `in_progress` 或 `need-manual-verify`）。
+- **跨平台待办 `completed` 强制双端证据**：标题 + `背景` + `目标` + `验证` 命中跨平台关键词（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，`验证` 章节引用的已落盘证据记录必须至少包含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失则报错 `跨平台待办 completed 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能计入；未实测端任务保持 `[ ]` 且整条待办应为 `need-manual-verify`。
+- **跨平台待办任务按端拆分**：标题/`背景`/`目标`/`验证` 命中跨平台需求时，`任务` 表格必须至少有一行 Windows 端任务与一行 Linux 端任务（按任务项列文本匹配，`[ ]`/`[✓]`，两条不同数据行；平台词匹配 `windows|win32|win`、`linux|ubuntu|uos|kylin`，文本仅提 macOS 时至少两条不同平台任务）；缺失报错 `跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）`。`completed` 下仍存在未勾选 `[ ]` 的分端任务也报错（应保持 `[ ]` 且整条待办置 `need-manual-verify`）。
+- **构建类验收 `completed` 须真实构建成功且检测到产物**：标题 + `背景` + `目标` + `任务` + `验证` 命中 `构建|build|编译|compile`（`build` 整词，大小写不敏感）时，`验证` 章节引用的已落盘证据记录至少一条须 `exit_code == 0` 且 `artifact_found == true`（或 `artifacts[]` 有 `exists: true`）；否则报错 `构建验收需要证据：真实构建成功（exit_code=0）且检测到构建产物（evidence add --artifact <产物路径>）；仅有构建脚本/命令清单或 exit 0 无产物不算通过`。跨平台构建类 `completed` 须 Windows 与 Linux 两端各自满足（`platform` 匹配 + `exit_code=0` + 产物存在，缺一端报 `跨平台构建验收...缺少：<端>`）。仅有构建脚本、能力清单、`capabilities --verify` 记录或 exit 0 无产物均不算通过。
 
 ## 9. 规则区块与生成标记（与代码常量一致）
 

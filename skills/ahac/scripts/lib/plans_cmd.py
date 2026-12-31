@@ -3,8 +3,9 @@
 - ``check(root, path) -> list[str]``：校验固定待办格式（模板 ``templates/plans-todo.md``）：
   - frontmatter 固定四字段 ``type``/``status``/``priority``/``created``（不允许未知字段，
     允许 YAML 行内 ``#`` 注释）；``type`` ∈ bug|feature|chore|docs，``status`` ∈
-    draft|in_progress|completed|needs-manual-verify|checked|aborted（旧 ``done`` 不再是合法状态），
-    ``priority`` ∈ P0|P1|P2，``created`` 为真实 ``YYYY-MM-DD`` 日期；
+    draft|in_progress|need-manual-verify|completed|aborted（旧 ``done``/``checked``/
+    ``needs-manual-verify`` 均为非法状态），``priority`` ∈ P0|P1|P2，``created`` 为真实
+    ``YYYY-MM-DD`` 日期；
   - H1 标题 + 固定章节顺序（背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展），
     不允许未知/重复章节；
   - 「任务」为两列 Markdown 表格（表头「任务项」「验收标准」+ 分隔行 ``| --- | --- |`` + 至少一行）：
@@ -18,26 +19,28 @@
     · 界面/文字类（界面/文字/文案/UI/显示/弹窗/按钮/页面）须含 截图/录屏/对比；
     · 通用：须含证据/截图/录屏/日志/产物/文件/附件/命令/哈希/版本/测试/用例/断言等材料标记；
     非表格行（如旧复选列表 ``- [ ] 任务``）、列数不是 2、缺标记、验收空/占位符均报错；
-  - 「进展」至少一条，且每条须顶格以 ``- YYYY-MM-DD HH:MM:SS `` 开头（时间戳须为真实日期时间；
-    缩进续行、空行与单行 HTML 注释允许）；
-  - ``type: bug`` 且 ``status`` 为 completed/checked 须有真实验证记录（证据引用、用户验证轮次/表格，
-    或验证章节提及同名附件目录中的媒体文件）；``status: checked``（已校验通过，任意 type）
-    还必须固化校验证据：验证章节引用已落盘证据 record.json 或同名附件目录中存在的持久文件，
-    且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据；
-  - 跨平台待办（标题/背景/目标/验证命中跨平台需求）：``任务`` 表格行必须按端拆分，至少一行
-    Windows 端任务与一行 Linux 端任务（文本仅提 macOS 时至少两行不同平台任务），否则报
-    ``跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）``；跨平台 completed/checked
-    不得仍有未勾选的分端任务，且须两端各自持久证据（旧证据无 platform 视为未知）；
-  - 构建类验收（标题/背景/目标/任务/验证提及 构建/build/编译/compile）：``status: checked``
-    时引用的已落盘证据记录至少一条满足 ``exit_code == 0`` 且检测到构建产物
-    （``artifact_found`` / ``artifacts[].exists``）；跨平台构建类待办须 Windows 与 Linux
-    两端各自满足（仅构建脚本、能力清单列出命令或 exit 0 无产物都不算通过）。返回问题列表，空=通过。
-  ``needs-manual-verify``（无法实测、待人工复验）仅校验格式，不要求验证记录；``completed`` 表示
-  已完成等待校验、留在 ``plans/``，不自动归档。
-- ``archive(root, dry_run=False) -> dict``：遍历 `plans/*.md`，仅 `status` 为 checked/aborted 的
+  - 「进展」至少一条，每条须顶格 ``- {时间} {标识}{一句话结论}：{详细说明}``：
+    时间新规范 ``yyMMdd HH:mm:ss``（如 ``261231 09:05:30``，``%y%m%d %H:%M:%S``；兼容旧
+    ``YYYY-MM-DD HH:mm:ss`` 与 ``YYYYMMDD HH:mm:ss``），标识 ∈ ``✅``/``❌``/``ℹ️``，
+    标识后一句话结论非空，中文/英文冒号后详细说明非空且 ≤150 字符；缩进续行、空行与单行
+    HTML 注释允许；模板占位符 ``{{datetime}}`` 跳过时间校验；
+  - ``status: completed`` 为终态（已校验通过并固化证据）：须固化校验证据（验证章节引用已落盘
+    证据 record.json 或同名附件目录持久文件，且不得引用 tmp/temp/%TEMP% 等临时目录），任意 type
+    均要求；``type: bug`` 还需真实验证记录（证据引用、用户验证轮次/表格，或验证章节提及同名附件
+    目录中的媒体文件）；任务表所有行必须已勾选 ``[✓]``（含分端任务）；跨平台待办须两端各自
+    持久证据（旧证据无 platform 视为未知）；构建类验收引用的证据记录至少一条满足
+    ``exit_code == 0`` 且检测到构建产物（``artifact_found`` / ``artifacts[].exists``），跨平台
+    构建类须 Windows 与 Linux 两端各自满足（仅构建脚本、能力清单列出命令或 exit 0 无产物都不算
+    通过）。返回问题列表，空=通过；
+  - 跨平台待办（标题/背景/目标/验证命中跨平台需求）：任务表须按端拆行，至少一行 Windows 端
+    与一行 Linux 端任务（文本仅提 macOS 时至少两行不同平台任务），否则报
+    ``跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）``；未实测端保持 ``[ ]``
+    且状态为 ``need-manual-verify``，不得 completed。
+  ``need-manual-verify``（无法实测、待人工复验）仅校验格式，不要求验证记录，不归档。
+- ``archive(root, dry_run=False) -> dict``：遍历 `plans/*.md`，仅 `status` 为 completed/aborted 的
   待办先过 ``check``，通过则连同同名附件目录移动到 `plans/已归档/`；目标同名冲突时文档与目录
-  同步追加 ``-2``、``-3`` 后缀；拒绝项进 ``refused: [{path, reasons}]``；其余状态（含 completed、
-  needs-manual-verify、in_progress、draft）进 ``skipped``，留在 `plans/` 顶层不归档。
+  同步追加 ``-2``、``-3`` 后缀；拒绝项进 ``refused: [{path, reasons}]``；其余状态（含
+  need-manual-verify、in_progress、draft）进 ``skipped``，留在 `plans/` 顶层不归档。
 - CLI：``ahac plans check <file> [--json]``、``ahac plans archive [--dry-run] [--json]``。
 """
 
@@ -60,13 +63,12 @@ ALLOWED_TYPES = ("bug", "feature", "chore", "docs")
 ALLOWED_STATUS = (
     "draft",
     "in_progress",
+    "need-manual-verify",
     "completed",
-    "needs-manual-verify",
-    "checked",
     "aborted",
 )
 ALLOWED_PRIORITY = ("P0", "P1", "P2")
-ARCHIVE_STATUS = ("checked", "aborted")
+ARCHIVE_STATUS = ("completed", "aborted")
 
 # 章节名按去除空白后的形式比较，因此 `当前状态 / 下一步` 与 `当前状态/下一步` 等价
 REQUIRED_SECTIONS = ("背景", "目标", "设计", "任务", "验证", "当前状态/下一步", "进展")
@@ -89,7 +91,24 @@ TASK_TABLE_SEP_RE = re.compile(r"^:?-{3,}:?$")
 TASK_MARKER_RE = re.compile(r"^(?:-\s+)?\[([ ✓✔xX])\](?P<rest>.*)$")
 COMPLETED_MARKS = frozenset({"✓", "✔", "x", "X"})
 PLACEHOLDER_ONLY_RE = re.compile(r"^（[^（）]*）$")
-PROGRESS_LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\s|$)")
+# 进展行时间格式：新规范 yyMMdd HH:mm:ss（%y%m%d %H:%M:%S）；兼容旧 YYYY-MM-DD HH:mm:ss 与
+# YYYYMMDD HH:mm:ss；模板占位符 {{datetime}} 跳过时间校验。
+PROGRESS_TIME_SPECS = (
+    ("%y%m%d %H:%M:%S", re.compile(r"^\d{6} \d{2}:\d{2}:\d{2}$")),
+    ("%Y-%m-%d %H:%M:%S", re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")),
+    ("%Y%m%d %H:%M:%S", re.compile(r"^\d{8} \d{2}:\d{2}:\d{2}$")),
+)
+PROGRESS_TIME_RE = re.compile(
+    r"^(?P<ts>{{datetime}}|\d{6} \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|"
+    r"\d{8} \d{2}:\d{2}:\d{2})(?=\s)(?P<rest>.*)$"
+)
+PROGRESS_MARKERS = ("✅", "❌", "ℹ️", "ℹ")
+PROGRESS_MARKER_RE = re.compile(r"^(?P<mark>✅|❌|ℹ️|ℹ)(?P<body>.*)$")
+PROGRESS_DETAIL_MAX_CHARS = 150
+PROGRESS_FORMAT_HINT = (
+    "`- yyMMdd HH:mm:ss {标识}{一句话结论}：{详细说明}`"
+    "（标识 ✅ 完成/通过、❌ 失败/方案不可行、ℹ️ 中性；详细说明 ≤150 字符）"
+)
 EVIDENCE_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(\d{8}\d{6})-[A-Za-z0-9_-]+")
 EVIDENCE_PATH_RE = re.compile(r"evidence/([^/`\s)\]]+)/record\.json")
 USER_VERIFY_KEYWORDS = ("用户验证", "验证人", "验收", "验证轮次", "轮次")
@@ -131,7 +150,6 @@ VAGUE_ACCEPTANCE_VALUES = frozenset(
         "没问题",
         "符合预期",
         "ok",
-        "done",
     }
 )
 NO_EXEC_PHRASES = ("有构建脚本", "能力清单", "识别到能力")
@@ -607,21 +625,13 @@ def _check_cross_platform_task_split(
     return [CROSS_TASK_SPLIT_PROBLEM]
 
 
-def _unchecked_platform_tasks(
-    tasks_body: str, required: List[str]
-) -> List[str]:
-    """跨平台 completed/checked 下仍未勾选的分端任务行。"""
-    allowed = ["windows", "linux"] if required != ["two-distinct"] else list(
-        CROSS_PLATFORM_PLATFORMS
-    )
-    unchecked: List[str] = []
-    for task_text, _accept, checked in _task_rows(tasks_body):
-        if checked:
-            continue
-        hits = _text_platforms(task_text)
-        if any(platform in allowed for platform in hits):
-            unchecked.append(task_text)
-    return unchecked
+def _unchecked_task_texts(tasks_body: str) -> List[str]:
+    """任务表中仍未勾选 `[ ]` 的任务项文本。"""
+    return [
+        task_text
+        for task_text, _accept, checked in _task_rows(tasks_body)
+        if not checked
+    ]
 
 
 def _record_exit_ok(record: Dict[str, Any]) -> bool:
@@ -673,7 +683,7 @@ def _check_platform_evidence(
 def _check_cross_platform_build(
     records: List[Dict[str, Any]], required: List[str]
 ) -> List[str]:
-    """跨平台构建类 checked：Windows 与 Linux 两端各自需 exit_code=0 且有构建产物。"""
+    """跨平台构建类 completed：Windows 与 Linux 两端各自需 exit_code=0 且有构建产物。"""
     if required == ["two-distinct"]:
         found: List[str] = []
         for record in records:
@@ -710,8 +720,81 @@ def _check_cross_platform_build(
     return []
 
 
+def _progress_line_problem(inner: str) -> Optional[str]:
+    """校验单条进展行内容（已去掉行首 ``- ``）；返回问题描述，None=通过。
+
+    固定格式：``{datetime} {标识}{一句话结论}：{详细说明}``；时间新规范
+    ``yyMMdd HH:mm:ss``（如 261231 09:05:30），兼容旧 ``YYYY-MM-DD HH:mm:ss`` 与
+    ``YYYYMMDD HH:mm:ss``；标识 ∈ ✅/❌/ℹ️；一句话结论非空；详细说明非空且 ≤150 字符。
+    """
+    match = PROGRESS_TIME_RE.match(inner)
+    if not match:
+        return (
+            "进展 行时间戳须为 yyMMdd HH:mm:ss（如 261231 09:05:30；兼容旧 "
+            "YYYY-MM-DD HH:mm:ss / YYYYMMDD HH:mm:ss）: {}".format(inner[:60])
+        )
+    ts = match.group("ts")
+    rest = match.group("rest").lstrip(" ")
+    if ts != "{{datetime}}":
+        valid = False
+        for fmt, pattern in PROGRESS_TIME_SPECS:
+            if pattern.match(ts):
+                try:
+                    datetime.strptime(ts, fmt)
+                    valid = True
+                except ValueError:
+                    return "进展 行时间戳非法（需为真实日期时间）: {}".format(
+                        inner[:60]
+                    )
+                break
+        if not valid:
+            return "进展 行时间戳格式非法（应为 yyMMdd HH:mm:ss）: {}".format(
+                inner[:60]
+            )
+    if not rest:
+        return "进展 行缺少标识、一句话结论与详细说明（格式 {}）: {}".format(
+            PROGRESS_FORMAT_HINT, inner[:60]
+        )
+    mark = PROGRESS_MARKER_RE.match(rest)
+    if not mark:
+        return (
+            "进展 行标识须为 ✅（完成/通过）、❌（失败/方案不可行）或 ℹ️（中性），"
+            "且紧跟时间之后（不要用 √/x 等）: {}".format(inner[:60])
+        )
+    body = mark.group("body")
+    sep = -1
+    for idx, ch in enumerate(body):
+        if ch in ("：", ":"):
+            sep = idx
+            break
+    if sep < 0:
+        return "进展 行缺少 `：` 分隔（格式 {}）: {}".format(
+            PROGRESS_FORMAT_HINT, inner[:60]
+        )
+    conclusion = body[:sep].strip()
+    detail = body[sep + 1 :].strip()
+    if not conclusion:
+        return "进展 行标识后缺少一句话结论（如 ✅已完成任务4：详细说明）: {}".format(
+            inner[:60]
+        )
+    if not detail:
+        return "进展 行 `：` 后缺少详细说明（须非空且 ≤150 字符）: {}".format(
+            inner[:60]
+        )
+    if len(detail) > PROGRESS_DETAIL_MAX_CHARS:
+        return (
+            "进展 行详细说明超过 {} 字符（当前 {} 字符，请精简到 ≤{}）: {}".format(
+                PROGRESS_DETAIL_MAX_CHARS,
+                len(detail),
+                PROGRESS_DETAIL_MAX_CHARS,
+                inner[:60],
+            )
+        )
+    return None
+
+
 def _check_progress(progress_body: str) -> List[str]:
-    """进展章节：至少一条，每条顶格 ``- YYYY-MM-DD HH:MM:SS `` 开头（真实日期时间）。"""
+    """进展章节：至少一条，每条顶格 ``- `` 且符合新进展行格式（含 ✅/❌/ℹ️ 标识）。"""
     problems: List[str] = []
     count = 0
     in_fence = False
@@ -728,32 +811,28 @@ def _check_progress(progress_body: str) -> List[str]:
             # 缩进续行允许；缩进的项目符号行不允许
             if stripped.startswith("-"):
                 problems.append(
-                    "进展 行须顶格并以 `- YYYY-MM-DD HH:MM:SS ` 时间戳开头: {}".format(
+                    "进展 行须顶格以 `- yyMMdd HH:mm:ss ✅一句话结论：详细说明` 开头: {}".format(
                         stripped[:60]
                     )
                 )
             continue
-        match = PROGRESS_LINE_RE.match(stripped)
-        if not match:
+        if not stripped.startswith("- "):
             problems.append(
-                "进展 行须以 `- YYYY-MM-DD HH:MM:SS ` 时间戳开头（缺少 `- ` 或时间戳格式非法）: {}".format(
-                    stripped[:60]
+                "进展 行须顶格以 `- ` 开头（格式 {}）: {}".format(
+                    PROGRESS_FORMAT_HINT, stripped[:60]
                 )
             )
             continue
-        try:
-            datetime.strptime(
-                "{} {}".format(match.group(1), match.group(2)),
-                "%Y-%m-%d %H:%M:%S",
-            )
-        except ValueError:
-            problems.append(
-                "进展 行时间戳非法（需为真实日期时间）: {}".format(stripped[:60])
-            )
+        inner = stripped[2:].strip()
+        problem = _progress_line_problem(inner)
+        if problem:
+            problems.append(problem)
             continue
         count += 1
     if count == 0:
-        problems.append("进展 章节至少需要一条 `- YYYY-MM-DD HH:MM:SS ...` 进展记录")
+        problems.append(
+            "进展 章节至少需要一条 `- yyMMdd HH:mm:ss ✅一句话结论：详细说明` 进展记录"
+        )
     return problems
 
 
@@ -880,7 +959,7 @@ def _has_evidence_record(root: Path, verify_body: str) -> bool:
 
 
 def _has_persistent_evidence(root: Path, doc_path: Path, verify_body: str) -> bool:
-    """``status: checked`` 的固化校验证据判据：已落盘证据记录或同名附件目录中存在的持久文件。"""
+    """``status: completed`` 的固化校验证据判据：已落盘证据记录或同名附件目录中存在的持久文件。"""
     if _has_evidence_record(root, verify_body):
         return True
     attach_dir = doc_path.parent / doc_path.stem
@@ -903,7 +982,7 @@ def _temp_path_refs(verify_body: str) -> List[str]:
 def _has_verification_record(
     root: Path, doc_path: Path, verify_body: str
 ) -> bool:
-    """``type: bug`` + ``status`` 为 completed/checked 的真实验证记录判据。"""
+    """``type: bug`` + ``status`` 为 completed 的真实验证记录判据。"""
     # ① 证据引用：必须是已落盘的真实证据（record.json 存在）
     if _has_evidence_record(root, verify_body):
         return True
@@ -963,19 +1042,18 @@ def check(root: Any, path: Any) -> List[str]:
     doc_type = ((meta or {}).get("type") or "").strip().lower()
     status = ((meta or {}).get("status") or "").strip().lower()
 
-    if required and status in ("completed", "checked") and "任务" in bodies:
-        unchecked = _unchecked_platform_tasks(bodies["任务"], required)
+    if status == "completed" and "任务" in bodies:
+        unchecked = _unchecked_task_texts(bodies["任务"])
         if unchecked:
             problems.append(
-                "跨平台待办状态为 {} 但分端任务仍未勾选（{}）；未实测端任务保持 `[ ]` 时"
-                "整条待办应为 needs-manual-verify，不得 completed/checked".format(
-                    status, "、".join(item[:60] for item in unchecked)
-                )
+                "completed 待办的任务表所有行必须已勾选 `[✓]`（仍有未勾选 `[ ]` 的任务：{}）；"
+                "未实测端/未完成任务保持 `[ ]` 时整条待办应为 need-manual-verify 或 in_progress，"
+                "不得 completed".format("、".join(item[:60] for item in unchecked))
             )
 
     if "验证" in bodies:
         verify_body = bodies["验证"]
-        if status == "checked":
+        if status == "completed":
             temp_refs = _temp_path_refs(verify_body)
             if temp_refs:
                 problems.append(
@@ -985,7 +1063,7 @@ def check(root: Any, path: Any) -> List[str]:
                 )
             if not _has_persistent_evidence(root_path, doc_path, verify_body):
                 problems.append(
-                    "缺少固化校验证据（checked 待办需在「验证」章节引用已落盘证据 id "
+                    "缺少固化校验证据（completed 待办需在「验证」章节引用已落盘证据 id "
                     "或同名附件目录 plans/<同名>/ 中的持久文件；仅文字声明或临时目录不算）"
                 )
             records = _referenced_evidence_records(root_path, verify_body)
@@ -1001,7 +1079,7 @@ def check(root: Any, path: Any) -> List[str]:
             build_related = bool(BUILD_KEYWORD_RE.search(build_text))
             if required:
                 problems.extend(
-                    _check_platform_evidence(records, required, "checked")
+                    _check_platform_evidence(records, required, "completed")
                 )
                 if build_related:
                     problems.extend(
@@ -1011,18 +1089,13 @@ def check(root: Any, path: Any) -> List[str]:
                 _build_accept_record(record) for record in records
             ):
                 problems.append(BUILD_ACCEPTANCE_PROBLEM)
-        elif status == "completed" and required:
-            records = _referenced_evidence_records(root_path, verify_body)
-            problems.extend(_check_platform_evidence(records, required, "completed"))
-        if (
-            doc_type == "bug"
-            and status in ("completed", "checked")
-            and not _has_verification_record(root_path, doc_path, verify_body)
-        ):
-            problems.append(
-                "缺少验证记录/证据（completed/checked 的 bug 待办需在「验证」章节给出已落盘证据 id、"
-                "用户验证轮次/表格，或引用同名附件目录中的截图/录屏等媒体文件）"
-            )
+            if doc_type == "bug" and not _has_verification_record(
+                root_path, doc_path, verify_body
+            ):
+                problems.append(
+                    "缺少验证记录/证据（completed 的 bug 待办需在「验证」章节给出已落盘证据 id、"
+                    "用户验证轮次/表格，或引用同名附件目录中的截图/录屏等媒体文件）"
+                )
     return problems
 
 
@@ -1046,7 +1119,7 @@ def _resolve_archive_target(
 
 
 def archive(root: Any, dry_run: bool = False) -> Dict[str, Any]:
-    """把 checked/aborted 且校验通过的待办连同同名附件目录归档到 ``plans/已归档/``。"""
+    """把 completed/aborted 且校验通过的待办连同同名附件目录归档到 ``plans/已归档/``。"""
     root_path = Path(root).resolve()
     plans_dir = root_path / PLANS_DIR
     archive_dir = plans_dir / ARCHIVE_DIR_NAME
@@ -1150,7 +1223,7 @@ def _format_archive(result: Dict[str, Any]) -> str:
     skipped = result.get("skipped") or []
     if not archived and not refused:
         lines.append(
-            "{}无可归档待办（跳过 {} 个未到 checked/aborted 状态的文档）".format(
+            "{}无可归档待办（跳过 {} 个未到 completed/aborted 状态的文档）".format(
                 prefix, len(skipped)
             )
         )
@@ -1184,8 +1257,8 @@ def run(args: Any) -> int:
         print(
             "  check：按模板 templates/plans-todo.md 校验固定待办格式"
             "（四字段 frontmatter 与枚举值/固定章节顺序/任务两列表格（任务项/验收标准）与材料证明/"
-            "进展 `- YYYY-MM-DD HH:MM:SS ` 行/验证记录）；"
-            "archive：归档 checked/aborted 待办（completed 留在 plans/ 等待校验）"
+            "进展 `- yyMMdd HH:mm:ss ✅一句话结论：详细说明` 行/完成态校验证据）；"
+            "archive：归档 completed/aborted 待办（need-manual-verify 等留在 plans/）"
         )
         return 0
 

@@ -94,7 +94,7 @@ SAFE_PRESET_NAME_RE = re.compile(r"^[A-Za-z0-9_.+-]+$")
 SAFE_CMAKE_DIR_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 VERIFIED_STATES = ("verified", "inferred", "unknown", "partial")
 CROSS_PLATFORM_WARNING = (
-    "跨平台：仅实测当前主机，另一端必须在对应平台实机/CI 验证并留证据；未实测端不得把待办标 checked"
+    "跨平台：仅实测当前主机，另一端必须在对应平台实机/CI 验证并留证据；未实测端不得把待办标 completed"
 )
 # 脚本文件名主干平台标记（token 级）：用于识别跨平台脚本对（如 build_win.bat + build_linux.sh）
 PLATFORM_TOKEN_MAP = {
