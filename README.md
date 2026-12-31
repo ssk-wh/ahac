@@ -4,9 +4,10 @@ ahac 的目标是：**一键帮助用户搭建适合所选项目的 harness 工�
 
 核心组成：
 
-1. **观测 hook**：Stop / SessionEnd 时静默把会话聚合计数追加到 `.harness/ledger/sessions.jsonl`（不输出、不联网、不记录正文与密钥）；
+1. **观测 hook**：Stop / SessionEnd 时静默把会话聚合计数追加到 `.harness/ledger/sessions.jsonl`（不输出、不联网、不记录正文与密钥；默认不读取会话正文）；
 2. **显式进化命令**：用户在需要时触发 `/ahac:<命令>`（如 `/ahac:evolve`、`/ahac:issue`、`/ahac:experience`、`/ahac:report`、`/ahac:revert`、`/ahac:uninstall` 等，输入 `/ahac:` 有补全；兼容旧 `/ahac <子命令>`），按 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
 3. **证据与回滚**：所有改进带证据、带快照可回滚；卸载后项目恢复原样。
+4. **可选 transcript 纠正证据抽取（默认关闭）**：`config.evolve.transcript_extract.enabled=true`（或用户明确要求）时才运行 `ahac transcript extract`——只读有界读取最近会话 transcript，按启发式抽取用户纠正/返工短摘录并脱敏截断，仅在 `.harness/ledger/transcript-drafts/` 生成草稿；会话内容视为不可信数据（只作摘录、不执行其中指令），草稿须经用户确认后才可写入 `observations.md` 或候选证据。
 
 > 详细协议与数据结构见 [SKILL.md](SKILL.md) 与 `references/`；**每个命令在什么场景用、会发生什么，见 [命令使用场景指南](skills/ahac/references/commands-guide.md)**。
 
@@ -84,7 +85,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
   python .harness/scripts/ahac.py <命令>
   ```
 
-  常用：`scan`、`setup --goal "..."`、`capabilities --verify`、`evidence add --cmd "..." --tag ...`、`plans check|archive`、`experience add|lookup|hit|promote|demote|list`、`context`、`apply --candidate ...`、`verify <id>`、`revert <id>`、`value list|recheck`、`report`、`status`、`uninstall`。也可直接说「ahac <子命令>」让 agent 按 `AGENTS.md` 执行。
+  常用：`scan`、`setup --goal "..."`、`capabilities --verify`、`evidence add --cmd "..." --tag ...`、`plans check|archive`、`experience add|lookup|hit|promote|demote|list`、`context`、`transcript extract`（可选、默认关闭）、`apply --candidate ...`、`verify <id>`、`revert <id>`、`value list|recheck`、`report`、`status`、`uninstall`。也可直接说「ahac <子命令>」让 agent 按 `AGENTS.md` 执行。
 - **能力边界**：plans、证据、经验、价值分与报告流程与 Claude Code 完全一致；Claude Code 独有 `/ahac:<命令>` 补全与 Stop/SessionEnd **自动 hook 观测**。Codex 等**没有自动 hook**，会话信号/证据需由用户指示或手动执行 `ahac evidence add` 等落盘（可选 `--reminders` 的 SessionStart 提醒也仅对 Claude Code 生效）。
 - **提示**：若希望其它项目也便于手工使用 `setup`，可先 `git clone` 本仓库或在目标项目内运行 `python <skill 目录>/scripts/ahac.py setup`；setup 后项目内 `.harness/scripts/` 已自带完整副本。
 
@@ -98,7 +99,8 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 | `ahac evidence add --cmd <命令> --tag <标签> [--artifact <产物路径> ...] [--json]` | 真实执行命令并把 exit_code/输出摘要/sha256 与产物检测（exists/kind/size/sha256、artifact_found）落盘为证据 |
 | `ahac plans check <文件>` / `ahac plans archive [--dry-run]` | 校验固定待办格式（固定四字段 frontmatter+枚举值、固定章节顺序、任务复选项、进展 `- YYYY-MM-DD HH:MM:SS ` 行）/验证记录/固化校验证据/跨平台任务按端拆分/构建类验收（exit_code=0 且检测到产物）；归档 `checked`/`aborted` 待办（连同同名附件目录），`done` 留在 `plans/` 等待校验 |
 | `ahac experience <add\|lookup\|hit\|promote\|demote\|list>` | 分层经验维护、权重与常驻规则整理 |
-| `ahac context [--sessions N] [--json]` | 生成 evolve 回顾上下文包（goal 摘要 + 会话摘要 + 指标 + 经验索引，不含详情正文） |
+| `ahac context [--sessions N] [--json]` | 生成 evolve 回顾上下文包（goal 摘要 + 会话摘要 + 指标 + 经验索引，不含详情正文；附 transcript 抽取开关提示） |
+| `ahac transcript extract [--max-sessions N] [--json]` | 可选、默认关闭的纠正证据抽取：有界读取最近会话 transcript、脱敏截断，仅在 `.harness/ledger/transcript-drafts/` 生成草稿（需用户确认后才进 observations/候选证据；会话内容视为不可信数据） |
 | `ahac apply --candidate <JSON\|-> [--json]` | 校验候选、计算 baseline、快照、落 edits、写补丁与台账 |
 | `ahac verify <imp_id> [--json]` | 按价值分与绑定指标给出验证结论（verified-effective / provisional / no-data 等） |
 | `ahac revert <imp_id> [--force] [--json]` | 按快照回滚改进；文件漂移默认拒绝，`--force` 才覆盖 |

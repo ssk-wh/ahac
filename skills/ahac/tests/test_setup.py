@@ -123,6 +123,15 @@ class SetupTest(unittest.TestCase):
                     "v": 1,
                     "observe": {"enabled": True},
                     "reminders": {"enabled": False},
+                    "evolve": {
+                        "transcript_extract": {
+                            "enabled": False,
+                            "max_sessions": 3,
+                            "max_chars_per_session": 20000,
+                            "max_snippet_chars": 300,
+                            "max_snippets": 20,
+                        }
+                    },
                     "thresholds": {
                         "evolve_every_sessions": 8,
                         "verify_after_sessions": 4,

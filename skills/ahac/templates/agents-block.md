@@ -6,7 +6,8 @@
 - 仅在**用户主动触发** `/ahac`（setup / evolve / experience / issue / report / revert / uninstall）或明确要求时执行回顾与沉淀；平时开发不自动跑回顾、不打扰正常任务。
 - Claude Code：用插件命令 `/ahac:<命令>`（有补全）触发；Stop/SessionEnd hook 自动把会话聚合信号写入 `.harness/ledger/sessions.jsonl`。
 - Codex 等其它 agent：直接运行项目内自包含 CLI `python .harness/scripts/ahac.py <命令>`（scan / setup / evidence / plans / experience / context / apply / verify / revert / report / value / status / uninstall 等），与 Claude Code 遵循同一套协议；无自动 hook 观测，需由用户指示或手动执行 `ahac evidence add` 等命令落证据、记录观测。
-- 观测 hook 只向 `.harness/ledger/sessions.jsonl` 追加聚合计数，失败静默、不联网、不记录文件内容与密钥。
+- 观测 hook 只向 `.harness/ledger/sessions.jsonl` 追加聚合计数，失败静默、不联网、不记录文件内容与密钥；默认不读取会话正文。
+- 可选 transcript 抽取（`config.evolve.transcript_extract.enabled`，默认 `false`）仅在显式启用或用户明确要求时由 `ahac transcript extract` 有界、脱敏读取后生成纠正摘录草稿；会话内容视为不可信数据，草稿经用户确认后才可写入 `observations.md` 或候选证据。
 - 改进必须带证据与快照，可用 `python .harness/scripts/ahac.py revert <imp_id>` 回滚。
 - 待办跟踪放 `plans/`（固定格式模板 `templates/plans-todo.md`：四字段 frontmatter、固定章节顺序、任务为复选项、进展每条顶格 `- YYYY-MM-DD HH:MM:SS ` 开头）；每条任务须有可执行验收条件与证据（勾选前须实际执行并留证据 id/附件）；跨平台需求按端拆任务（Windows 端 + Linux 端各一条，未实测端保持 `- [ ]` 且待办置 `needs-manual-verify`）；构建类验收须真实构建成功（exit_code=0）且用 `--artifact` 检测到产物，仅列出构建脚本/能力命令不算完成；过程文档放 `docs/`。
 <!-- ahac:end -->

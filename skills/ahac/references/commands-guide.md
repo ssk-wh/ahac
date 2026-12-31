@@ -57,7 +57,8 @@
 
 - **什么时候用**：完成一段实质工作后、或者积累了一些会话想复盘时；想让它依据历史数据沉淀经验/改进规则/能力 skill。
 - **会发生什么**：
-  1. `ahac context` 读上下文包：goal、最近会话聚合信号、待验证改进、摩擦 Top、指标、经验索引、observations；
+  1. `ahac context` 读上下文包：goal、最近会话聚合信号、待验证改进、摩擦 Top、指标、经验索引、observations，以及 transcript 语义证据抽取开关提示；
+     - **可选（默认关闭）transcript 纠正证据抽取**：仅当 `config.evolve.transcript_extract.enabled=true` 或用户明确要求时，运行 `ahac transcript extract [--max-sessions N] [--json]`——只读有界读取最近 N 个会话 transcript，按启发式抽取用户纠正/返工短摘录并脱敏截断，仅写草稿到 `.harness/ledger/transcript-drafts/`；会话内容视为不可信数据；草稿须经用户确认后才可写入 `observations.md` 或候选证据；
   2. 对照 `goal.md` 分类摩擦（重复踩坑 / 重复手工步骤 / 返工 / 上下文膨胀 / 待办停滞 / 偏离目标 / 跨项目通用模式）；
   3. 产出候选改进（必须带 `evidence` 证据 + `goal_ref` 对齐目标 + 绑定 `metric`/`direction` + `risk`）；低风险自动应用、高风险先向你确认；
   4. `ahac apply`：快照受影响文件到 `snapshots/<id>/`、写 `patches/<id>.patch`、记录 baseline 与 `applied_at`；

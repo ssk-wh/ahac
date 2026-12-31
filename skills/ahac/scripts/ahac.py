@@ -28,6 +28,7 @@ from lib import (  # noqa: E402
     value as value_mod,
     improve as improve_mod,
     report as report_mod,
+    transcript_extract as transcript_extract_mod,
 )
 
 COMMANDS = [
@@ -46,6 +47,7 @@ COMMANDS = [
     "report",
     "status",
     "hook",
+    "transcript",
 ]
 
 # 子命令 -> 处理函数；签名 (args: argparse.Namespace) -> int。
@@ -66,6 +68,7 @@ HANDLERS["revert"] = improve_mod.run_revert
 HANDLERS["report"] = report_mod.run
 HANDLERS["status"] = metrics_mod.run_status
 HANDLERS["hook"] = observe_mod.run_hook_cli
+HANDLERS["transcript"] = transcript_extract_mod.run_cli
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -204,6 +207,21 @@ def build_parser() -> argparse.ArgumentParser:
                 help="hook 事件（默认 stop；session-start 仅用于可选提醒）",
             )
             sp.add_argument("--event-file", default=None, help="从文件读取 hook JSON payload（默认读 stdin）")
+        elif name == "transcript":
+            sp.add_argument(
+                "action",
+                nargs="?",
+                default=None,
+                choices=["extract"],
+                help="transcript 动作（仅 extract：可选抽取最近会话中的纠正/返工摘录草稿；缺省打印用法）",
+            )
+            sp.add_argument(
+                "--max-sessions",
+                dest="max_sessions",
+                type=int,
+                default=None,
+                help="最多读取的最近会话数（缺省取 config.evolve.transcript_extract.max_sessions）",
+            )
     return parser
 
 

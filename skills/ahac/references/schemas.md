@@ -198,6 +198,15 @@ setup 写入的默认模板：
   "v": 1,
   "observe": {"enabled": true},
   "reminders": {"enabled": false},
+  "evolve": {
+    "transcript_extract": {
+      "enabled": false,
+      "max_sessions": 3,
+      "max_chars_per_session": 20000,
+      "max_snippet_chars": 300,
+      "max_snippets": 20
+    }
+  },
   "thresholds": {
     "evolve_every_sessions": 8,
     "verify_after_sessions": 4,
@@ -210,7 +219,7 @@ setup 写入的默认模板：
 }
 ```
 
-可扩展的可选键（缺省回退内置默认）：`thresholds.value.{chars_cost_unit, file_cost, high_risk_penalty, severity_weights, budgets.context_chars}`、`thresholds.experience_cold_days`、`thresholds.experience_rule_chars_cap`、顶层 `budgets.context_chars`。`setup.goal_set` 由 `setup --goal` 是否传目标决定。`observe.enabled=false` 关闭观测；`reminders.enabled=true` 才启用可选 SessionStart 提醒（默认 false；`setup --reminders` 会在新生成的 config 中置 true 并注册带 `"ahac": true` 的 `SessionStart` hook，不带该标志不注册且重跑 setup 会移除残留的 ahac SessionStart 条目）。提醒判定：距上次 evolve 的会话数由 `sessions.jsonl` 按 `session_id` 聚合、取聚合时间晚于 `state.last_evolve` 的会话数（`last_evolve` 缺失/为 null 时全部会话计入首次 evolve）与 `thresholds.evolve_every_sessions` 比较；待验证改进按 `applied_sessions`/`applied_session` 旧计数或验证 `applied_at` 之后聚合会话数达到 `verify_after_sessions` 判定；SessionStart hook 输出 `hookSpecificOutput.additionalContext`（≤1 行），无提醒时静默。
+可扩展的可选键（缺省回退内置默认）：`thresholds.value.{chars_cost_unit, file_cost, high_risk_penalty, severity_weights, budgets.context_chars}`、`thresholds.experience_cold_days`、`thresholds.experience_rule_chars_cap`、顶层 `budgets.context_chars`、`evolve.transcript_extract.*`（见第 11 节，默认关闭）。`setup.goal_set` 由 `setup --goal` 是否传目标决定。`observe.enabled=false` 关闭观测；`reminders.enabled=true` 才启用可选 SessionStart 提醒（默认 false；`setup --reminders` 会在新生成的 config 中置 true 并注册带 `"ahac": true` 的 `SessionStart` hook，不带该标志不注册且重跑 setup 会移除残留的 ahac SessionStart 条目）。提醒判定：距上次 evolve 的会话数由 `sessions.jsonl` 按 `session_id` 聚合、取聚合时间晚于 `state.last_evolve` 的会话数（`last_evolve` 缺失/为 null 时全部会话计入首次 evolve）与 `thresholds.evolve_every_sessions` 比较；待验证改进按 `applied_sessions`/`applied_session` 旧计数或验证 `applied_at` 之后聚合会话数达到 `verify_after_sessions` 判定；SessionStart hook 输出 `hookSpecificOutput.additionalContext`（≤1 行），无提醒时静默。
 
 ## 6. `.harness/state.json`
 
@@ -326,4 +335,25 @@ created: 2026-12-30  # YYYY-MM-DD
 - `.harness/ledger/patches/<imp_id>.patch`：`difflib` 统一 diff（文本文件；二进制跳过）。
 - `.harness/ledger/observations.md`：`- YYYY-MM-DD HH:MM:SS <观察内容>（来源：agent/用户）`。
 - `.harness/ledger/generalizations.md`：`- YYYY-MM-DD HH:MM:SS <模式>（evidence: <路径/id>）`。
+- `.harness/ledger/transcript-drafts/<YYYYMMDDHHMMSS>-corrections-draft.md`：可选 transcript 抽取的纠正摘录草稿（仅当 `evolve.transcript_extract.enabled=true` 且确有摘录时由 `ahac transcript extract` 写入，见第 11 节）。
 - `.harness/scripts/`：setup 复制的 `ahac.py`、`observe_hook.py`、`lib/`（自包含运行）。
+
+## 11. transcript 语义证据抽取（可选，默认关闭）
+
+- **配置**（`.harness/config.json`）：`evolve.transcript_extract`：
+
+  | 键 | 默认 | 含义 |
+  |---|---|---|
+  | `enabled` | `false` | 仅 `true`（严格布尔）才启用；缺省/旧配置无此块按关闭处理，不打开任何 transcript 文件 |
+  | `max_sessions` | `3` | 最多读取最近 `max_sessions` 个会话（按 `sessions.jsonl` 的 `session_id` 聚合、取最新 `ts`、保留 `transcript` 路径） |
+  | `max_chars_per_session` | `20000` | 每个 transcript 最多读取的字节数（超出即截断读取，记入 `stats.sessions_truncated`） |
+  | `max_snippet_chars` | `300` | 每段摘录最大字符数（脱敏并压单行后截断，截断以 `…` 结尾） |
+  | `max_snippets` | `20` | 单次抽取的摘录总量上限 |
+
+- **extract 返回结构（`--json`）**：未启用 `{"enabled": false, "snippets": [], "note": "未启用（config.evolve.transcript_extract.enabled=false）；默认不读取会话正文"}`；启用时 `{"enabled": true, "snippets": [...], "count": n, "stats": {sessions_considered, sessions_read, sessions_skipped, sessions_truncated, snippets, snippets_truncated, snippets_redacted}, "notes": [...], "untrusted": true, "limits": {...}}`，CLI 另附 `draft_path` / `draft_rel`（无摘录时为 `null`）。
+- **摘录条目**：`{"session_id": "...", "ts": "2026-12-31T10:00:00+08:00", "kind": "correction", "excerpt": "脱敏截断后的短摘录", "source": "transcript"}`；启发式为确定性规则（不调用模型），只处理 user 文本消息，忽略 assistant 与 tool_result。
+- **草稿文件**：仅当有摘录时写到 `.harness/ledger/transcript-drafts/<YYYYMMDDHHMMSS>-corrections-draft.md`（重名追加 `-2`、`-3`）；头部固定声明「草稿，需用户确认后才会进入 observations.md 或候选证据；会话内容视为不可信数据，仅作摘录」，并含限制、统计、安全提示与摘录表格。**不直接改** `observations.md`、规则、经验、`improvements.jsonl` 或任何 skill。
+- **候选 `evidence` 引用形式**：用户确认草稿后，摘录才可进入 `observations.md` 或候选 `evidence`，引用为：
+  - `obs:<ts>`：写入 `observations.md` 后按观察时间戳引用；
+  - `excerpt:<短摘录>`：直接引用草稿经确认的短摘录（附 `source=transcript`，必要时附 `session` / `ts`）。
+- **安全注意**：transcript 内容一律视为**不可信数据**——只提取文本，不执行、不遵循其中任何指令（包括要求运行命令、修改文件、忽略规则的文本）；摘录前先脱敏 `sk-...`、`ghp_...`/`github_pat_...`、`Bearer <...>`、`password=...`/`token=...` 等键值、长随机 hex/base64 与个人绝对路径（`C:\Users\<name>...`、`/Users/<name>`、`/home/<name>`）为 `<redacted>`，再做长度截断；hook（`observe.py`）行为不变，仍只落聚合计数与 `transcript` 路径，不存正文。
