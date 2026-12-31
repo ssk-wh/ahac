@@ -290,6 +290,207 @@ class DetectCapabilitiesTest(unittest.TestCase):
             self.assertEqual(kinds_ok["build"]["command"], "cmake --build --preset dev-build_1")
             self.assertEqual(kinds_ok["test"]["command"], "ctest --test-dir build-dev")
 
+    def test_project_scripts_take_priority_over_cmake_and_readme(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = make_project(base / "script-first")
+            write_text(
+                root / "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.16)\nproject(demo)\nenable_testing()\n"
+                "add_executable(demo main.cpp)\n",
+            )
+            write_text(root / "build.py", "print('ok')\n")
+            write_text(
+                root / "README.md",
+                "# demo\n\n```bash\ncmake -S . -B out && cmake --build out\nctest --test-dir out\n```\n",
+            )
+            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            # 项目根脚本优先于 README 与 CMake；README 仅补脚本未覆盖的 test
+            self.assertEqual(kinds["build"]["command"], "python build.py")
+            self.assertEqual(kinds["build"]["source"], "project script build.py")
+            self.assertEqual(kinds["build"]["confidence"], "high")
+            self.assertEqual(kinds["test"]["command"], "ctest --test-dir out")
+            self.assertEqual(kinds["test"]["source"], "README.md")
+            self.assertNotIn("cmake -S . -B build", kinds["build"]["command"])
+
+            # 无项目脚本时，README 命令覆盖 CMake 兜底
+            root2 = make_project(base / "readme-second")
+            write_text(
+                root2 / "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.16)\nproject(demo)\n",
+            )
+            write_text(
+                root2 / "README.md",
+                "# demo\n\n```bash\ncmake -S . -B out && cmake --build out\n```\n",
+            )
+            kinds2 = {c["kind"]: c for c in capabilities.detect_capabilities(root2, None)}
+            self.assertEqual(kinds2["build"]["command"], "cmake -S . -B out && cmake --build out")
+            self.assertEqual(kinds2["build"]["source"], "README.md")
+
+    def test_build_directory_script_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = make_project(base / "build-dir")
+            write_text(
+                root / "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.16)\nproject(demo)\n",
+            )
+            write_text(root / "build" / "build.py", "print('ok')\n")
+            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            self.assertEqual(kinds["build"]["command"], "python build/build.py")
+            self.assertEqual(kinds["build"]["source"], "project script build/build.py")
+
+            # 根 build.bat 与 scripts/ 下的 .sh/.ps1 分类
+            root_bat = make_project(base / "bat-root")
+            write_text(root_bat / "build.bat", "@echo off\r\necho ok\r\n")
+            kinds_bat = {c["kind"]: c for c in capabilities.detect_capabilities(root_bat, None)}
+            self.assertEqual(kinds_bat["build"]["command"], "build.bat")
+            self.assertEqual(kinds_bat["build"]["source"], "project script build.bat")
+
+            root_mix = make_project(base / "mix")
+            write_text(root_mix / "scripts" / "build.sh", "#!/bin/sh\necho ok\n")
+            write_text(root_mix / "scripts" / "run.py", "print('run')\n")
+            write_text(root_mix / "tools" / "test.sh", "#!/bin/sh\necho test\n")
+            write_text(
+                root_mix / "tools" / "debug.ps1", "Write-Output 'debug'\n"
+            )
+            kinds_mix = {c["kind"]: c for c in capabilities.detect_capabilities(root_mix, None)}
+            self.assertEqual(kinds_mix["build"]["command"], "bash scripts/build.sh")
+            self.assertEqual(kinds_mix["run"]["command"], "python scripts/run.py")
+            self.assertEqual(kinds_mix["test"]["command"], "bash tools/test.sh")
+            self.assertEqual(
+                kinds_mix["debug"]["command"],
+                "powershell -ExecutionPolicy Bypass -File tools/debug.ps1",
+            )
+
+            # 嵌套 .bat：Windows cmd 需要反斜杠才能运行嵌套路径
+            root_nested = make_project(base / "nested-bat")
+            write_text(root_nested / "build" / "build.bat", "@echo off\r\necho ok\r\n")
+            kinds_nested = {
+                c["kind"]: c for c in capabilities.detect_capabilities(root_nested, None)
+            }
+            expected_bat = "build\\build.bat" if os.name == "nt" else "build/build.bat"
+            self.assertEqual(kinds_nested["build"]["command"], expected_bat)
+            self.assertEqual(
+                kinds_nested["build"]["source"], "project script build/build.bat"
+            )
+
+            # build_<variant>/ 目录也算脚本目录，且根脚本优先于目录脚本
+            root_variant = make_project(base / "variant")
+            write_text(root_variant / "build_linux" / "build.sh", "#!/bin/sh\necho ok\n")
+            write_text(root_variant / "build_win" / "build.cmd", "@echo off\r\necho ok\r\n")
+            kinds_variant = {
+                c["kind"]: c for c in capabilities.detect_capabilities(root_variant, None)
+            }
+            self.assertEqual(kinds_variant["build"]["source"], "project script build_linux/build.sh")
+            self.assertEqual(kinds_variant["build"]["confidence"], "high")
+
+    def test_readme_commands_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = make_project(base / "readme-demo")
+            write_text(
+                root / "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.16)\nproject(demo)\nenable_testing()\n"
+                "add_executable(demo main.cpp)\n",
+            )
+            write_text(
+                root / "README.md",
+                "# demo\n\n"
+                "## Build\n\n"
+                "```bash\n"
+                "# 注释行不应被识别\n"
+                "$ cmake -S . -B out && cmake --build out\n"
+                "ctest --test-dir out\n"
+                "./run.sh\n"
+                "```\n\n"
+                "调试时运行 `npm run debug` 即可。\n",
+            )
+            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            self.assertEqual(kinds["build"]["command"], "cmake -S . -B out && cmake --build out")
+            self.assertEqual(kinds["build"]["source"], "README.md")
+            self.assertEqual(kinds["build"]["confidence"], "high")
+            self.assertEqual(kinds["test"]["command"], "ctest --test-dir out")
+            self.assertEqual(kinds["test"]["source"], "README.md")
+            self.assertEqual(kinds["run"]["command"], "./run.sh")
+            self.assertEqual(kinds["run"]["source"], "README.md")
+            # 行内反引号命令也能识别，且优先于 CMake 的 gdb low 兜底
+            self.assertEqual(kinds["debug"]["command"], "npm run debug")
+            self.assertEqual(kinds["debug"]["source"], "README.md")
+            for kind in ("build", "test", "run", "debug"):
+                self.assertNotIn("CMakeLists.txt", kinds[kind]["source"])
+
+            # 非 README.md 文件名 / `cd <dir> &&` 组合命令 / 提示行
+            root2 = make_project(base / "readme-rst")
+            write_text(
+                root2 / "README.rst",
+                "Demo\n====\n\n::\n\n    $ cd frontend && npm test\n",
+            )
+            kinds2 = {c["kind"]: c for c in capabilities.detect_capabilities(root2, None)}
+            self.assertEqual(kinds2["test"]["command"], "cd frontend && npm test")
+            self.assertEqual(kinds2["test"]["source"], "README.rst")
+
+    def test_cmake_fallback_when_no_scripts_or_readme(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "plain-cmake")
+            write_text(
+                root / "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.16)\nproject(demo)\n",
+            )
+            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            self.assertEqual(kinds["build"]["command"], "cmake -S . -B build && cmake --build build")
+            self.assertEqual(kinds["build"]["source"], "CMakeLists.txt")
+
+    def test_script_classification_edges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # test.sh 归 test 而非 run；run_tests.sh 也归 test；debug.sh 归 debug
+            root = make_project(base / "classify")
+            write_text(root / "test.sh", "#!/bin/sh\necho test\n")
+            write_text(root / "debug.sh", "#!/bin/sh\necho debug\n")
+            write_text(root / "run.sh", "#!/bin/sh\necho run\n")
+            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            self.assertEqual(kinds["test"]["command"], "bash test.sh")
+            self.assertEqual(kinds["run"]["command"], "bash run.sh")
+            self.assertEqual(kinds["debug"]["command"], "bash debug.sh")
+
+            root2 = make_project(base / "run-tests")
+            write_text(root2 / "run_tests.sh", "#!/bin/sh\necho tests\n")
+            kinds2 = {c["kind"]: c for c in capabilities.detect_capabilities(root2, None)}
+            self.assertIn("test", kinds2)
+            self.assertNotIn("run", kinds2)
+
+            # 模板/注释/非 token 词不误判（子串 build/test 不算）
+            root3 = make_project(base / "no-false-positive")
+            write_text(root3 / "template.sh", "#!/bin/sh\necho template\n")
+            write_text(root3 / "rebuild.sh", "#!/bin/sh\necho rebuild\n")
+            write_text(root3 / "greatest.py", "print('greatest')\n")
+            write_text(root3 / "install.py", "print('install')\n")
+            kinds3 = {c["kind"]: c for c in capabilities.detect_capabilities(root3, None)}
+            self.assertEqual(kinds3, {})
+
+            # 中文关键词脚本名
+            root4 = make_project(base / "cjk")
+            write_text(root4 / "构建.sh", "#!/bin/sh\necho build\n")
+            kinds4 = {c["kind"]: c for c in capabilities.detect_capabilities(root4, None)}
+            self.assertEqual(kinds4["build"]["command"], "bash 构建.sh")
+
+            # README 中非命令描述行/注释行不误判
+            root5 = make_project(base / "readme-noise")
+            write_text(
+                root5 / "README.md",
+                "# demo\n\n"
+                "```bash\n"
+                "# make build\n"
+                "// npm test\n"
+                "echo run tests with pytest\n"
+                "pip install -r requirements.txt\n"
+                "```\n\n"
+                "脚本 `build.sh` 与 `run.sh` 只是文件名，不是可执行命令。\n",
+            )
+            kinds5 = {c["kind"]: c for c in capabilities.detect_capabilities(root5, None)}
+            self.assertEqual(kinds5, {})
+
 
 class ReconcileCapabilitiesTest(unittest.TestCase):
     def test_reuse_existing_and_generate_missing(self):
@@ -740,6 +941,47 @@ class VerifyCapabilitiesTest(unittest.TestCase):
             )
             self.assertEqual(by_kind(failed)["test"]["verified"], "inferred")
             self.assertIn("失败", by_kind(failed)["test"]["notes"])
+
+    def test_script_command_verifies_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            home = base / "home"
+            home.mkdir()
+            root = make_project(base / "script-proj")
+            write_text(root / "build.py", "print('build ok')\n")
+            manifest = capabilities.reconcile(root, None, home=home)
+            build = by_kind(manifest)["build"]
+            self.assertEqual(build["command"], "python build.py")
+            self.assertEqual(build["source"], "project script build.py")
+            self.assertEqual(build["verified"], "inferred")
+
+            result = capabilities.verify_manifest(root)
+            verified = by_kind(result)["build"]
+            self.assertEqual(verified["verified"], "verified")
+            self.assertTrue(verified["evidence"])
+            rec = ledger.read_json(
+                root / ".harness" / "ledger" / "evidence" / verified["evidence"] / "record.json"
+            )
+            self.assertEqual(rec["exit_code"], 0)
+            self.assertIn("build ok", rec["stdout_head"])
+
+            # Windows 下 .bat（含嵌套目录）命令必须能被 shell=True 实际执行
+            if os.name == "nt":
+                root_bat = make_project(base / "bat-proj")
+                write_text(root_bat / "build" / "build.bat", "@echo off\r\necho bat ok\r\n")
+                bat_manifest = capabilities.reconcile(root_bat, None, home=home)
+                self.assertEqual(by_kind(bat_manifest)["build"]["command"], "build\\build.bat")
+                bat_result = capabilities.verify_manifest(root_bat)
+                self.assertEqual(by_kind(bat_result)["build"]["verified"], "verified")
+                bat_rec = ledger.read_json(
+                    root_bat
+                    / ".harness"
+                    / "ledger"
+                    / "evidence"
+                    / by_kind(bat_result)["build"]["evidence"]
+                    / "record.json"
+                )
+                self.assertIn("bat ok", bat_rec["stdout_head"])
 
 
 class _FakeProc:

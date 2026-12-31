@@ -1,8 +1,9 @@
 """能力 skill 自动识别、复用、生成与实测证据（设计 §5.8）。
 
-- ``detect_capabilities(root, profile)``：按项目清单识别 build/run/debug/test 候选命令
-  （kind、command、source、confidence）。只给有线索的能力，不臆造命令：例如无入口脚本
-  的库项目不给 run，无调试线索的不给 debug。
+- ``detect_capabilities(root, profile)``：识别 build/run/debug/test 候选命令
+  （kind、command、source、confidence）。优先级：项目脚本（根/build/scripts/tools 下
+  build.sh/build.bat 等）→ README 命令 → 项目清单推断（package.json/Makefile/...）→
+  CMake 兜底。只给有线索的能力，不臆造命令：例如无入口脚本的库项目不给 run，无调试线索的不给 debug。
 - ``reconcile(root, profile, verify=False, home=None)``：写 ``.harness/capability-manifest.json``。
   复用优先：扫描项目 ``.claude/skills/*/SKILL.md`` 与全局 ``~/.claude/skills/*/SKILL.md``
   （可用 ``home`` 参数或 ``AHAC_HOME`` 环境变量注入）。仅当 skill 名称（或显式 frontmatter
@@ -91,6 +92,127 @@ STACK_RELEVANCE_KEYWORDS = {
 SAFE_PRESET_NAME_RE = re.compile(r"^[A-Za-z0-9_.+-]+$")
 SAFE_CMAKE_DIR_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 VERIFIED_STATES = ("verified", "inferred", "unknown")
+
+# 项目脚本识别（优先级最高：项目自带构建/运行/测试/调试脚本比清单推断更可靠）
+PROJECT_SCRIPT_EXTS = (".sh", ".bat", ".cmd", ".ps1", ".py")
+PROJECT_SCRIPT_SKIP_DIRS = {
+    "node_modules",
+    "venv",
+    ".venv",
+    "__pycache__",
+    "site-packages",
+    ".git",
+    ".hg",
+    ".svn",
+}
+PROJECT_SCRIPT_DIR_NAMES = ("build", "scripts", "tools")
+PROJECT_SCRIPT_MAX_DEPTH = 2
+SCRIPT_KIND_TOKENS = {
+    "build": ("build", "compile", "构建", "编译"),
+    "run": ("run", "start", "serve", "启动", "运行"),
+    "debug": ("debug", "调试"),
+    "test": ("test", "tests", "pytest", "unittest", "测试"),
+}
+SCRIPT_KIND_PRIORITY = ("test", "debug", "build", "run")
+
+# README 命令识别（优先级次于项目脚本、高于清单推断）
+README_MAX_BYTES = 102400
+README_PREFERRED_NAMES = ("readme.md", "readme.rst", "readme", "readme.txt")
+CD_PREFIX_RE = re.compile(r"^cd\s+\S+\s*(?:&&|;)\s*")
+README_SCRIPT_PREFIX = (
+    r"(?:\./|\.\\|bash\s+|sh\s+|python3?\s+|cmd\s+/c\s+|"
+    r"powershell(?:\.exe)?\s+(?:-ExecutionPolicy\s+\S+\s+)?(?:-File\s+)?)"
+)
+
+
+def _readme_script_re(stems: Tuple[str, ...]) -> str:
+    """README 里的脚本命令：.sh/.py/.ps1 需带显式解释器或 ./ 前缀，.bat/.cmd 可裸写。"""
+    stem_alt = "|".join(re.escape(s) for s in stems)
+    return (
+        r"^(?:"
+        + README_SCRIPT_PREFIX
+        + r"(?:\S*[/\\])?(?:"
+        + stem_alt
+        + r")\.(?:sh|py|ps1)"
+        + r"|(?:"
+        + README_SCRIPT_PREFIX
+        + r")?(?:\S*[/\\])?(?:"
+        + stem_alt
+        + r")\.(?:bat|cmd))(?:\s|$)"
+    )
+
+
+README_CMD_PATTERNS: Dict[str, Tuple[re.Pattern, ...]] = {
+    "test": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r"^(?:pytest|py\.test)\b",
+            r"^python3?\s+-m\s+(?:pytest|unittest)\b",
+            r"^python3?\s+pytest\b",
+            r"^npm\s+(?:test|run\s+test)\b",
+            r"^yarn\s+(?:run\s+)?test\b",
+            r"^pnpm\s+(?:run\s+)?test\b",
+            r"^cargo\s+test\b",
+            r"^go\s+test\b",
+            r"^ctest\b",
+            r"^make\s+test\b",
+            r"^dotnet\s+test\b",
+            r"^mvn\b.*\btest\b",
+            r"^(?:\./)?gradlew?\s+test\b",
+            r"^(?:tox|jest|vitest)\b",
+            r"^npx\s+(?:jest|vitest)\b",
+            _readme_script_re(("test",)),
+        )
+    ),
+    "debug": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r"^npm\s+run\s+debug\b",
+            r"^yarn\s+(?:run\s+)?debug\b",
+            r"^pnpm\s+(?:run\s+)?debug\b",
+            r"^make\s+debug\b",
+            r"^(?:gdb|lldb)\b",
+            r"^python3?\s+-m\s+pdb\b",
+            _readme_script_re(("debug",)),
+        )
+    ),
+    "run": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r"^npm\s+(?:start\b|run\s+(?:start|dev|serve)\b)",
+            r"^yarn\s+(?:start|dev|serve)\b",
+            r"^pnpm\s+(?:start|dev|serve|run\s+(?:start|dev|serve))\b",
+            r"^dotnet\s+run\b",
+            r"^cargo\s+run\b",
+            r"^go\s+run\b",
+            r"^java\s+-jar\b",
+            r"^python3?\s+(?:main|app|run|server)\.py(?:\s|$)",
+            r"^flask\s+run\b",
+            r"^uvicorn\b",
+            r"^make\s+(?:run|start|dev|serve)\b",
+            r"^(?:npx\s+)?electron\s+\.(?:\s|$)",
+            _readme_script_re(("run", "start", "serve")),
+        )
+    ),
+    "build": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r"^cmake\s+(?:-S\b|--build\b|-B\b|-G\b|\.{1,2}(?:\s|$))",
+            r"^ninja\b",
+            r"^meson\s+compile\b",
+            r"^npm\s+run\s+(?:build|compile)\b",
+            r"^yarn\s+(?:run\s+)?(?:build|compile)\b",
+            r"^pnpm\s+(?:run\s+)?(?:build|compile)\b",
+            r"^cargo\s+build\b",
+            r"^go\s+build\b",
+            r"^dotnet\s+build\b",
+            r"^mvn\b.*\b(?:package|install|compile)\b",
+            r"^(?:\./)?gradlew?\s+build\b",
+            r"^make\b",
+            _readme_script_re(("build",)),
+        )
+    ),
+}
 
 TIMEOUT_S = 60
 EVIDENCE_HEAD_CHARS = 2000
@@ -210,6 +332,279 @@ def _read_text(path: Path) -> str:
 # ---------------------------------------------------------------------------
 # 能力识别
 # ---------------------------------------------------------------------------
+
+
+def _camel_split_tokenize(stem: str) -> set:
+    """按分隔符与驼峰边界切分文件名主干，用于脚本分类（token 级匹配）。"""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", stem)
+    return {seg.lower() for seg in re.split(r"[^A-Za-z0-9]+", spaced) if seg}
+
+
+def _script_kind(stem: str) -> str:
+    """按文件名主干关键词归类脚本能力类型；无线索返回空串。"""
+    tokens = _camel_split_tokenize(stem)
+    lower = stem.lower()
+    found = set()
+    for kind, keywords in SCRIPT_KIND_TOKENS.items():
+        for kw in keywords:
+            if kw.isascii():
+                if kw in tokens:
+                    found.add(kind)
+                    break
+            elif kw in lower:
+                found.add(kind)
+                break
+    for kind in SCRIPT_KIND_PRIORITY:
+        if kind in found:
+            return kind
+    return ""
+
+
+def _quote_path(path: str) -> str:
+    return '"' + path + '"' if any(ch.isspace() for ch in path) else path
+
+
+def _script_command(rel_posix: str, ext: str) -> str:
+    """把脚本相对路径转成跨平台可执行命令（cwd=项目根，shell=True）。"""
+    if ext == ".sh":
+        return "bash " + _quote_path(rel_posix)
+    if ext == ".py":
+        return "python " + _quote_path(rel_posix)
+    if ext == ".ps1":
+        return "powershell -ExecutionPolicy Bypass -File " + _quote_path(rel_posix)
+    # .bat/.cmd：Windows cmd 不把 / 当路径分隔符，嵌套路径必须用反斜杠
+    sep = "\\" if os.name == "nt" else "/"
+    return _quote_path(rel_posix.replace("/", sep))
+
+
+def _script_ext_rank(ext: str) -> int:
+    """同目录多个同名不同后缀脚本时，优先当前平台原生可执行格式。"""
+    if os.name == "nt":
+        order = (".bat", ".cmd", ".ps1", ".py", ".sh")
+    else:
+        order = (".sh", ".py", ".bat", ".cmd", ".ps1")
+    return order.index(ext) if ext in order else len(order)
+
+
+def _is_script_candidate(path: Path) -> bool:
+    if not path.is_file() or path.name.startswith("."):
+        return False
+    return path.suffix.lower() in PROJECT_SCRIPT_EXTS
+
+
+def _collect_script_candidates(root: Path) -> List[Path]:
+    """按优先级收集候选脚本：项目根 → build/（及 build_*/）→ scripts/ → tools/。"""
+    collected: List[Path] = []
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+    for entry in entries:
+        if _is_script_candidate(entry):
+            collected.append(entry)
+
+    try:
+        build_like = sorted(
+            (
+                p
+                for p in root.iterdir()
+                if p.is_dir()
+                and not p.name.startswith(".")
+                and re.match(r"^build[_-]", p.name.lower())
+            ),
+            key=lambda p: p.name.lower(),
+        )
+    except OSError:
+        build_like = []
+    # build/ 排最前，随后 build_* 变体，再 scripts/、tools/
+    ordered: List[Path] = []
+    for name in PROJECT_SCRIPT_DIR_NAMES:
+        if name == "scripts":
+            ordered.extend(build_like)
+        candidate = root / name
+        if candidate.is_dir() and candidate not in ordered:
+            ordered.append(candidate)
+
+    for base_dir in ordered:
+        try:
+            walker = os.walk(str(base_dir))
+            for dirpath, dirnames, filenames in walker:
+                current = Path(dirpath)
+                rel_dir = current.relative_to(base_dir)
+                depth = len(rel_dir.parts) + 1  # 文件相对候选目录的深度
+                if depth > PROJECT_SCRIPT_MAX_DEPTH:
+                    dirnames[:] = []
+                    continue
+                dirnames[:] = sorted(
+                    d
+                    for d in dirnames
+                    if not d.startswith(".") and d.lower() not in PROJECT_SCRIPT_SKIP_DIRS
+                )
+                for name in sorted(filenames):
+                    if name.startswith("."):
+                        continue
+                    path = current / name
+                    if _is_script_candidate(path):
+                        collected.append(path)
+        except OSError:
+            continue
+    return collected
+
+
+def _detect_project_scripts(root: Path, out: Dict[str, Dict[str, str]]) -> None:
+    """识别项目自带脚本（build.sh/build.bat/run.py 等），优先于清单推断。"""
+    grouped: Dict[Path, List[Path]] = {}
+    root_paths: List[Path] = []
+    for path in _collect_script_candidates(root):
+        parent = path.parent
+        if parent == root:
+            root_paths.append(path)
+        else:
+            # 同属一个候选目录组：相对成组的顶层目录（如 build/、build_linux/）
+            top = path.relative_to(root).parts[0]
+            grouped.setdefault(root / top, []).append(path)
+
+    ordered: List[Tuple[Path, List[Path]]] = [(root, root_paths)]
+    def _group_key(p: Path) -> Tuple[int, str]:
+        name = p.name.lower()
+        if name == "build":
+            return (0, name)
+        if name.startswith("build_") or name.startswith("build-"):
+            return (1, name)
+        if name == "scripts":
+            return (2, name)
+        if name == "tools":
+            return (3, name)
+        return (4, name)
+    for dir_path in sorted(grouped, key=_group_key):
+        ordered.append((dir_path, grouped[dir_path]))
+
+    for base_dir, paths in ordered:
+        ranked = sorted(
+            paths,
+            key=lambda p: (
+                len(p.relative_to(base_dir).parts),
+                _script_ext_rank(p.suffix.lower()),
+                p.relative_to(base_dir).as_posix().lower(),
+            ),
+        )
+        for path in ranked:
+            kind = _script_kind(path.stem)
+            if not kind:
+                continue
+            rel_posix = path.relative_to(root).as_posix()
+            _add(
+                out,
+                kind,
+                _script_command(rel_posix, path.suffix.lower()),
+                "project script " + rel_posix,
+                "high",
+            )
+
+
+def _find_readme(root: Path) -> Optional[Path]:
+    try:
+        files = [p for p in root.iterdir() if p.is_file()]
+    except OSError:
+        return None
+    names: List[Tuple[int, str, Path]] = []
+    for path in files:
+        lower = path.name.lower()
+        if lower in README_PREFERRED_NAMES:
+            names.append((README_PREFERRED_NAMES.index(lower), lower, path))
+        elif lower.startswith("readme."):
+            names.append((len(README_PREFERRED_NAMES), lower, path))
+    if not names:
+        return None
+    names.sort(key=lambda item: (item[0], item[1]))
+    return names[0][2]
+
+
+def _read_head_bytes(path: Path, max_bytes: int) -> str:
+    try:
+        with open(str(path), "rb") as fh:
+            data = fh.read(max_bytes)
+    except OSError:
+        return ""
+    if b"\x00" in data[:2048]:
+        return ""
+    return data.decode("utf-8", errors="replace").lstrip("\ufeff")
+
+
+def _readme_command_lines(text: str) -> List[str]:
+    """从 README 提取候选命令：围栏代码块内逐行、`$ ` 提示行、行内反引号内容。"""
+    candidates: List[str] = []
+    fence_char = ""
+    fence_len = 0
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        fence = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence:
+            marker = fence.group(1)
+            if not fence_char:
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                fence_char = ""
+                fence_len = 0
+            continue
+        if fence_char:
+            candidates.append(stripped)
+            continue
+        if stripped.startswith("$ "):
+            candidates.append(stripped[2:].strip())
+            continue
+        for match in re.finditer(r"`([^`\n]+)`", raw):
+            candidates.append(match.group(1).strip())
+    return candidates
+
+
+def _clean_readme_command(line: str) -> str:
+    cmd = line.strip()
+    if cmd.startswith("$ "):
+        cmd = cmd[2:].strip()
+    if not cmd or cmd == "$":
+        return ""
+    if cmd.startswith(("#", "//", "<!--", ">")):
+        return ""
+    return cmd
+
+
+def _strip_cd_prefix(cmd: str) -> str:
+    rest = cmd
+    while True:
+        match = CD_PREFIX_RE.match(rest)
+        if not match:
+            return rest
+        rest = rest[match.end():]
+
+
+def _classify_readme_command(cmd: str) -> str:
+    probe = _strip_cd_prefix(cmd.strip())
+    if not probe:
+        return ""
+    for kind in ("test", "debug", "run", "build"):
+        for pattern in README_CMD_PATTERNS[kind]:
+            if pattern.match(probe):
+                return kind
+    return ""
+
+
+def _detect_readme(root: Path, out: Dict[str, Dict[str, str]]) -> None:
+    """从 README 代码块/提示行/inline code 识别 build/run/test/debug 命令。"""
+    readme = _find_readme(root)
+    if readme is None:
+        return
+    text = _read_head_bytes(readme, README_MAX_BYTES)
+    if not text:
+        return
+    for raw in _readme_command_lines(text):
+        cmd = _clean_readme_command(raw)
+        if not cmd:
+            continue
+        kind = _classify_readme_command(cmd)
+        if kind:
+            _add(out, kind, cmd, readme.name, "high")
 
 
 def _detect_node(root: Path, out: Dict[str, Dict[str, str]]) -> None:
@@ -598,6 +993,9 @@ def detect_capabilities(root: Path, profile: Optional[dict] = None) -> List[Dict
     """
     root_path = Path(root).resolve()
     out: Dict[str, Dict[str, str]] = {}
+    # 优先级：项目脚本 → README 命令 → 清单/manifest 推断（CMake 仅作兜底）
+    _detect_project_scripts(root_path, out)
+    _detect_readme(root_path, out)
     _detect_node(root_path, out)
     _detect_makefile(root_path, out)
     _detect_python(root_path, out)

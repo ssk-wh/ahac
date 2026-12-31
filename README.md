@@ -56,7 +56,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
    ```
 
    生成 `.harness/`（goal/config/state/台账/经验/脚本副本/模板副本/模式库 `patterns.md`）、`plans/`、`docs/`、`.claude/commands/ahac.md`；合并追加 Stop/SessionEnd hook（改前备份 `settings.json.ahac-bak`）；在 `CLAUDE.md` 追加 `<!-- ahac:begin/end -->` 指令区块。默认不注册 SessionStart 提醒（零打扰）；需要可选 ≤1 行提醒时显式加 `--reminders`（注册 SessionStart hook 并使新配置 `reminders.enabled=true`）。幂等，已有配置非破坏合并；之后统一使用项目内自包含副本 `python .harness/scripts/ahac.py ...`。
-3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败如实标 `inferred` 并记录证据 id。
+3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败如实标 `inferred` 并记录证据 id。识别优先级：项目脚本（根/build/scripts/tools 下 build.sh/build.bat 等）→ README 命令 → 清单推断（package.json/Makefile 等）→ CMake 兜底。
 4. **日常迭代（用户主动触发）**：`/ahac evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac issue <描述>`（plans 待办 + 真实证据 + 归档）、`/ahac experience ...`（分层经验）、`/ahac report`（只读迭代报告）、`/ahac revert <imp_id>`、`/ahac uninstall [--revert-all] [--purge]`。
 
 ## 命令速查
