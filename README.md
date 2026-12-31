@@ -89,6 +89,23 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 - **能力边界**：plans、证据、经验、价值分与报告流程与 Claude Code 完全一致；Claude Code 独有 `/ahac:<命令>` 补全与 Stop/SessionEnd **自动 hook 观测**。Codex 等**没有自动 hook**，会话信号/证据需由用户指示或手动执行 `ahac evidence add` 等落盘（可选 `--reminders` 的 SessionStart 提醒也仅对 Claude Code 生效）。
 - **提示**：若希望其它项目也便于手工使用 `setup`，可先 `git clone` 本仓库或在目标项目内运行 `python <skill 目录>/scripts/ahac.py setup`；setup 后项目内 `.harness/scripts/` 已自带完整副本。
 
+## 命令使用场景指南
+
+每个命令「什么时候用 / 输入 / 会发生什么（改哪些文件、写什么台账）/ 不该什么时候用」以及常见组合路径，见独立文档：**[命令使用场景指南（commands-guide.md）](skills/ahac/references/commands-guide.md)**。
+
+| 你的场景 | 用哪个命令 |
+|---|---|
+| 新项目接入 / 补 hook / 开启提醒 / 迁移旧 CLAUDE.md | `/ahac:setup` |
+| 忘了命令 / 看当前 `.harness` 状态 | `/ahac:help` |
+| 识别/实测构建、运行、调试、测试能力 | `/ahac:capabilities --verify` |
+| 复盘会话与台账，沉淀改进与经验 | `/ahac:evolve` |
+| 修 bug/问题（立即执行）或只登记待办 | `/ahac:issue <描述>` / `/ahac:issue 只建档 <描述>` |
+| 管理经验库（查阅提权/升常驻/降级） | `/ahac:experience ...` |
+| 看改进价值分 / 周期复检回滚建议 | `/ahac:value list` / `/ahac:value recheck` |
+| 生成只读迭代报告 | `/ahac:report` |
+| 归档已校验通过/中止的待办 | `/ahac:archive` |
+| 回滚某次改进 / 拆除 ahac | `/ahac:revert <imp_id>` / `/ahac:uninstall` |
+
 ## 命令速查
 
 | 命令 | 作用 |
