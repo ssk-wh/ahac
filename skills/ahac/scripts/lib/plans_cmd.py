@@ -3,30 +3,40 @@
 - ``check(root, path) -> list[str]``：校验固定待办格式（模板 ``templates/plans-todo.md``）：
   - frontmatter 固定四字段 ``type``/``status``/``priority``/``created``（不允许未知字段，
     允许 YAML 行内 ``#`` 注释）；``type`` ∈ bug|feature|chore|docs，``status`` ∈
-    draft|in_progress|needs-manual-verify|done|checked|aborted，``priority`` ∈ P0|P1|P2，
-    ``created`` 为真实 ``YYYY-MM-DD`` 日期；
+    draft|in_progress|completed|needs-manual-verify|checked|aborted（旧 ``done`` 不再是合法状态），
+    ``priority`` ∈ P0|P1|P2，``created`` 为真实 ``YYYY-MM-DD`` 日期；
   - H1 标题 + 固定章节顺序（背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展），
     不允许未知/重复章节；
-  - 「任务」至少一个复选项（``- [ ]`` / ``- [x]`` / ``- [X]``），非空行须为复选项（缩进续行允许）；
+  - 「任务」为两列 Markdown 表格（表头「任务项」「验收标准」+ 分隔行 ``| --- | --- |`` + 至少一行）：
+    任务项第一列以完成标记 ``[ ]``（未完成）或 ``[✓]``（已完成，U+2713 对勾）开头，兼容旧写法
+    ``- [ ]``/``- [x]``/``[X]``/``[✔]``；验收标准第二列非空且须写明实际材料证明（不得为空泛词、
+    仅「有构建脚本/能力清单/识别到能力」或模板占位符）：
+    · 构建类（任务或验收提及 构建/build/编译/compile）须含产物（产物/artifact/生成文件）且含
+      实际执行证据（exit_code/退出码/构建成功/实际构建/真实构建/执行/实测）；
+    · 部署类（部署/deploy/安装/install，排除安装依赖）须含新版本确认（版本/哈希/校验/时间戳/路径
+      + 成功/一致/确认/核对/比对/匹配等）；
+    · 界面/文字类（界面/文字/文案/UI/显示/弹窗/按钮/页面）须含 截图/录屏/对比；
+    · 通用：须含证据/截图/录屏/日志/产物/文件/附件/命令/哈希/版本/测试/用例/断言等材料标记；
+    非表格行（如旧复选列表 ``- [ ] 任务``）、列数不是 2、缺标记、验收空/占位符均报错；
   - 「进展」至少一条，且每条须顶格以 ``- YYYY-MM-DD HH:MM:SS `` 开头（时间戳须为真实日期时间；
     缩进续行、空行与单行 HTML 注释允许）；
-  - ``type: bug`` 且 ``status`` 为 done/checked 须有真实验证记录（证据引用、用户验证轮次/表格，
+  - ``type: bug`` 且 ``status`` 为 completed/checked 须有真实验证记录（证据引用、用户验证轮次/表格，
     或验证章节提及同名附件目录中的媒体文件）；``status: checked``（已校验通过，任意 type）
     还必须固化校验证据：验证章节引用已落盘证据 record.json 或同名附件目录中存在的持久文件，
     且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据；
-  - 跨平台待办（标题/背景/目标/验证命中跨平台需求）：``任务`` 复选项必须按端拆分，至少一条
-    Windows 端任务与一条 Linux 端任务（文本仅提 macOS 时至少两条不同平台任务），否则报
-    ``跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）``；跨平台 done/checked
+  - 跨平台待办（标题/背景/目标/验证命中跨平台需求）：``任务`` 表格行必须按端拆分，至少一行
+    Windows 端任务与一行 Linux 端任务（文本仅提 macOS 时至少两行不同平台任务），否则报
+    ``跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）``；跨平台 completed/checked
     不得仍有未勾选的分端任务，且须两端各自持久证据（旧证据无 platform 视为未知）；
   - 构建类验收（标题/背景/目标/任务/验证提及 构建/build/编译/compile）：``status: checked``
     时引用的已落盘证据记录至少一条满足 ``exit_code == 0`` 且检测到构建产物
     （``artifact_found`` / ``artifacts[].exists``）；跨平台构建类待办须 Windows 与 Linux
     两端各自满足（仅构建脚本、能力清单列出命令或 exit 0 无产物都不算通过）。返回问题列表，空=通过。
-  ``needs-manual-verify``（无法实测、待人工复验）仅校验格式，不要求验证记录；``done`` 表示完成、
-  留在 ``plans/`` 等待校验，不自动归档。
+  ``needs-manual-verify``（无法实测、待人工复验）仅校验格式，不要求验证记录；``completed`` 表示
+  已完成等待校验、留在 ``plans/``，不自动归档。
 - ``archive(root, dry_run=False) -> dict``：遍历 `plans/*.md`，仅 `status` 为 checked/aborted 的
   待办先过 ``check``，通过则连同同名附件目录移动到 `plans/已归档/`；目标同名冲突时文档与目录
-  同步追加 ``-2``、``-3`` 后缀；拒绝项进 ``refused: [{path, reasons}]``；其余状态（含 done、
+  同步追加 ``-2``、``-3`` 后缀；拒绝项进 ``refused: [{path, reasons}]``；其余状态（含 completed、
   needs-manual-verify、in_progress、draft）进 ``skipped``，留在 `plans/` 顶层不归档。
 - CLI：``ahac plans check <file> [--json]``、``ahac plans archive [--dry-run] [--json]``。
 """
@@ -50,8 +60,8 @@ ALLOWED_TYPES = ("bug", "feature", "chore", "docs")
 ALLOWED_STATUS = (
     "draft",
     "in_progress",
+    "completed",
     "needs-manual-verify",
-    "done",
     "checked",
     "aborted",
 )
@@ -74,7 +84,11 @@ MEDIA_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov", ".mkv")
 HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 H1_RE = re.compile(r"^#(?!#)\s+\S")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-TASK_CHECKBOX_RE = re.compile(r"^-\s+\[([ xX])\](?:\s.*)?$")
+TASK_HEADER_COLUMNS = ("任务项", "验收标准")
+TASK_TABLE_SEP_RE = re.compile(r"^:?-{3,}:?$")
+TASK_MARKER_RE = re.compile(r"^(?:-\s+)?\[([ ✓✔xX])\](?P<rest>.*)$")
+COMPLETED_MARKS = frozenset({"✓", "✔", "x", "X"})
+PLACEHOLDER_ONLY_RE = re.compile(r"^（[^（）]*）$")
 PROGRESS_LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\s|$)")
 EVIDENCE_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(\d{8}\d{6})-[A-Za-z0-9_-]+")
 EVIDENCE_PATH_RE = re.compile(r"evidence/([^/`\s)\]]+)/record\.json")
@@ -96,7 +110,81 @@ PLATFORM_LABELS = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
 BUILD_KEYWORD_RE = re.compile(
     r"(构建|(?<![a-z])build(?![a-z])|编译|compile)", re.IGNORECASE
 )
-TASK_CONTENT_RE = re.compile(r"^-\s+\[([ xX])\]\s*(.*)$")
+# 验收标准材料证明校验（确定性、保守启发式）
+MIN_ACCEPTANCE_CHARS = 8
+VAGUE_ACCEPTANCE_VALUES = frozenset(
+    {
+        "完成",
+        "已完成",
+        "通过",
+        "正常",
+        "验证通过",
+        "已验证",
+        "测试通过",
+        "成功",
+        "已修复",
+        "修复完成",
+        "有构建脚本",
+        "有命令",
+        "识别到能力",
+        "已完成任务",
+        "没问题",
+        "符合预期",
+        "ok",
+        "done",
+    }
+)
+NO_EXEC_PHRASES = ("有构建脚本", "能力清单", "识别到能力")
+NEGATED_EXEC_RE = re.compile(
+    r"(?:未|尚未|没有|还没|未实际|未真实|不)\s*(?:实际|真实)?(?:执行|运行|实测|构建|编译|跑)"
+)
+EXECUTION_WORDS_RE = re.compile(
+    r"(执行|运行|实测|实际|真实|exit_code|退出码|构建成功|编译成功|产物|artifact|"
+    r"截图|录屏|日志|哈希|版本|证据|evidence|(?<![A-Za-z])(?:run|execut\w*|actual|real)(?![A-Za-z]))",
+    re.IGNORECASE,
+)
+# 部署关键词：排除「安装依赖 / npm install 等依赖安装」上下文，避免误判为部署类
+DEPLOY_KEYWORD_RE = re.compile(r"(部署|deploy|安装|install)", re.IGNORECASE)
+DEPENDENCY_INSTALL_RE = re.compile(
+    r"(安装[^，。；;,\n]{0,8}依赖|依赖安装|"
+    r"(?:npm|yarn|pnpm|pip|pip3|apt|apt-get|brew|conda)\s+install(?![A-Za-z])|"
+    r"install\s+(?:dependenc\w*|requirements|packages))",
+    re.IGNORECASE,
+)
+DEPLOY_VERSION_RE = re.compile(r"(版本|哈希|hash|校验|时间戳|路径|md5|sha256)", re.IGNORECASE)
+DEPLOY_CONFIRM_RE = re.compile(r"(成功|一致|确认|核对|比对|匹配|相同|吻合|verify|compare)", re.IGNORECASE)
+UI_KEYWORD_RE = re.compile(r"(界面|文字|文案|显示|弹窗|按钮|页面)")
+UI_ASCII_RE = re.compile(r"(?i)(?<![A-Za-z])ui(?![A-Za-z])")
+UI_EVIDENCE_RE = re.compile(r"(截图|录屏|对比)")
+BUILD_ACCEPT_ARTIFACT_RE = re.compile(r"(产物|artifact|生成文件|artifact_found)", re.IGNORECASE)
+BUILD_ACCEPT_EXEC_RE = re.compile(
+    r"(exit_code|退出码|构建成功|编译成功|实际构建|真实构建|执行|实测)", re.IGNORECASE
+)
+GENERAL_EVIDENCE_RE = re.compile(
+    r"(证据|截图|录屏|日志|产物|文件|附件|命令|哈希|版本|测试|用例|断言|"
+    r"evidence|artifact|exit_code|screenshot|recording|logs?|files?|commands?|"
+    r"tests?|assert|hash|version|diff|attachment)",
+    re.IGNORECASE,
+)
+TASK_TABLE_HINT = (
+    "任务 章节须为两列 Markdown 表格（表头「任务项」「验收标准」，数据行如 "
+    "`| [ ] 任务 | 验收标准 |` 或 `| [✓] 任务 | 验收标准 |`）"
+)
+ACCEPTANCE_MATERIAL_PROBLEM = (
+    "验收标准须写明实际材料证明（执行命令/操作 + 期望落盘证据：证据 id、持久文件、截图/录屏、日志、产物等；"
+    "仅「完成/通过/有构建脚本/能力清单/识别到能力」不算验收通过）"
+)
+BUILD_ACCEPTANCE_MATERIAL_PROBLEM = (
+    "构建类任务验收须写明实际材料证明：真实执行构建/编译命令并成功（exit_code=0/退出码 0）"
+    "且检测到构建产物（产物路径/--artifact/artifact_found）"
+)
+DEPLOY_ACCEPTANCE_MATERIAL_PROBLEM = (
+    "部署/安装类任务验收须写明新版本材料证明：核对部署路径的文件版本号/哈希/时间戳与本次产物一致，"
+    "并留证据（截图/日志/记录）"
+)
+UI_ACCEPTANCE_MATERIAL_PROBLEM = (
+    "界面/文字类任务验收须有实际材料证明：修复前后对比截图/录屏（同名附件目录或持久证据）"
+)
 BUILD_ACCEPTANCE_PROBLEM = (
     "构建验收需要证据：真实构建成功（exit_code=0）且检测到构建产物"
     "（evidence add --artifact <产物路径>）；仅有构建脚本/命令清单或 exit 0 无产物不算通过"
@@ -328,10 +416,58 @@ def _check_sections(
     return problems, bodies
 
 
-def _check_tasks(tasks_body: str) -> List[str]:
-    """任务章节：至少一个复选项，非空行须为复选项（允许缩进续行与注释/围栏）。"""
+def _split_table_row(stripped: str) -> Optional[List[str]]:
+    """按 Markdown 表格行拆单元格（允许省略首尾竖线）；不含 ``|`` 返回 None。"""
+    if "|" not in stripped:
+        return None
+    body = stripped
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return [cell.strip() for cell in body.split("|")]
+
+
+def _acceptance_material_problem(task_text: str, accept_text: str) -> Optional[str]:
+    """验收标准须有实际材料证明；返回问题描述，None=通过。"""
+    compact = re.sub(r"\s+", "", accept_text).strip("。，,.;；!！")
+    if len(compact) < MIN_ACCEPTANCE_CHARS:
+        return "{}（验收标准过短）".format(ACCEPTANCE_MATERIAL_PROBLEM)
+    if compact.lower() in VAGUE_ACCEPTANCE_VALUES:
+        return "{}（`{}` 为空泛结论）".format(ACCEPTANCE_MATERIAL_PROBLEM, compact)
+    for phrase in NO_EXEC_PHRASES:
+        if phrase in accept_text and not EXECUTION_WORDS_RE.search(
+            NEGATED_EXEC_RE.sub("", accept_text)
+        ):
+            return "{}（仅提及「{}」而无实际执行/材料）".format(
+                ACCEPTANCE_MATERIAL_PROBLEM, phrase
+            )
+    combined = "{} {}".format(task_text, accept_text)
+    if BUILD_KEYWORD_RE.search(combined):
+        if not (
+            BUILD_ACCEPT_ARTIFACT_RE.search(accept_text)
+            and BUILD_ACCEPT_EXEC_RE.search(accept_text)
+        ):
+            return BUILD_ACCEPTANCE_MATERIAL_PROBLEM
+    deploy_text = DEPENDENCY_INSTALL_RE.sub("", combined)
+    if DEPLOY_KEYWORD_RE.search(deploy_text):
+        if not (
+            DEPLOY_VERSION_RE.search(accept_text)
+            and DEPLOY_CONFIRM_RE.search(accept_text)
+        ):
+            return DEPLOY_ACCEPTANCE_MATERIAL_PROBLEM
+    if UI_KEYWORD_RE.search(combined) or UI_ASCII_RE.search(combined):
+        if not UI_EVIDENCE_RE.search(accept_text):
+            return UI_ACCEPTANCE_MATERIAL_PROBLEM
+    if not GENERAL_EVIDENCE_RE.search(accept_text):
+        return ACCEPTANCE_MATERIAL_PROBLEM
+    return None
+
+
+def _parse_tasks(tasks_body: str) -> Tuple[List[Tuple[str, str, bool]], List[str]]:
+    """解析「任务」表格：返回 ([(任务文本, 验收标准, 是否勾选)], 问题列表)。"""
     problems: List[str] = []
-    count = 0
+    rows: List[Tuple[str, List[str]]] = []
     in_fence = False
     for raw_line in tasks_body.splitlines():
         stripped = raw_line.strip()
@@ -342,53 +478,103 @@ def _check_tasks(tasks_body: str) -> List[str]:
             continue
         if stripped.startswith("<!--") and stripped.endswith("-->"):
             continue
-        if raw_line[:1] in (" ", "\t"):
-            # 缩进行：缩进续行/子项允许；若缩进项本身是复选项也计入，但格式非法仍报错
-            if stripped.startswith("- ["):
-                if TASK_CHECKBOX_RE.match(stripped):
-                    count += 1
-                else:
-                    problems.append(
-                        "任务 复选项格式非法（应为 `- [ ] 内容` 或 `- [x] 内容`）: {}".format(
-                            stripped[:60]
-                        )
-                    )
-            continue
-        if not stripped.startswith("- ["):
+        cells = _split_table_row(stripped)
+        if cells is None:
             problems.append(
-                "任务 行必须为待办复选项（`- [ ]` / `- [x]`）: {}".format(stripped[:60])
+                "{}；不接受旧复选列表（`- [ ] 任务`）或普通文本行，请改为表格行 "
+                "`| [ ] 任务 | 验收标准 |`: {}".format(TASK_TABLE_HINT, stripped[:60])
             )
             continue
-        if not TASK_CHECKBOX_RE.match(stripped):
+        rows.append((stripped, cells))
+
+    items: List[Tuple[str, str, bool]] = []
+    if not rows:
+        problems.append(
+            "{}，至少需要一行任务数据（如 `| [ ] 任务 | 验收标准 |`）".format(
+                TASK_TABLE_HINT
+            )
+        )
+        return items, problems
+
+    header_line, header_cells = rows[0]
+    if tuple(header_cells) != TASK_HEADER_COLUMNS:
+        problems.append(
+            "任务 表格表头须为两列「任务项」「验收标准」（如 `| 任务项 | 验收标准 |`），当前: {}".format(
+                " | ".join(header_cells)[:60]
+            )
+        )
+    if len(rows) < 2:
+        problems.append("任务 表格缺少表头分隔行（第二行应为 `| --- | --- |`）")
+        return items, problems
+    sep_line, sep_cells = rows[1]
+    if len(sep_cells) != 2 or not all(
+        TASK_TABLE_SEP_RE.match(cell) for cell in sep_cells
+    ):
+        problems.append(
+            "任务 表格第二行须为表头分隔行 `| --- | --- |`: {}".format(sep_line[:60])
+        )
+    data_rows = rows[2:]
+    if not data_rows:
+        problems.append(
+            "任务 表格至少需要一行任务数据（`| [ ] 任务 | 验收标准 |` 或 `| [✓] 任务 | 验收标准 |`）"
+        )
+        return items, problems
+
+    for line, cells in data_rows:
+        if len(cells) != 2:
             problems.append(
-                "任务 复选项格式非法（应为 `- [ ] 内容` 或 `- [x] 内容`）: {}".format(
-                    stripped[:60]
+                "任务 表格每行须固定两列「任务项」「验收标准」，当前 {} 列: {}".format(
+                    len(cells), line[:60]
                 )
             )
             continue
-        count += 1
-    if count == 0:
-        problems.append("任务 章节至少需要一个复选项（- [ ] 或 - [x]）")
-    return problems
+        cell_task, cell_accept = cells[0], cells[1]
+        if not cell_task:
+            problems.append(
+                "任务 行第一列（任务项）不能为空，须以完成标记 `[ ]` 或 `[✓]` 开头: {}".format(
+                    line[:60]
+                )
+            )
+            continue
+        match = TASK_MARKER_RE.match(cell_task)
+        if not match:
+            problems.append(
+                "任务项列须以完成标记 `[ ]`（未完成）或 `[✓]`（已完成，对勾 ✓；兼容旧写法 "
+                "`- [ ]`/`- [x]`/`[✔]`）开头，不要用 x/❌: {}".format(line[:60])
+            )
+            continue
+        task_text = match.group("rest").strip()
+        checked = match.group(1) in COMPLETED_MARKS
+        if not task_text:
+            problems.append("任务 行完成标记后缺少任务内容: {}".format(line[:60]))
+            continue
+        if not cell_accept:
+            problems.append(
+                "任务 行第二列（验收标准）不能为空: {}".format(line[:60])
+            )
+            continue
+        items.append((task_text, cell_accept, checked))
+        if PLACEHOLDER_ONLY_RE.match(cell_accept):
+            problems.append(
+                "任务 行验收标准不得只保留模板占位符（...），须写实际材料证明: {}".format(
+                    line[:60]
+                )
+            )
+            continue
+        material = _acceptance_material_problem(task_text, cell_accept)
+        if material:
+            problems.append("{}: {}".format(material, line[:60]))
+    return items, problems
 
 
-def _task_checkbox_lines(tasks_body: str) -> List[Tuple[str, bool]]:
-    """提取任务章节复选项 (内容, 是否勾选)，忽略围栏代码块与单行注释。"""
-    items: List[Tuple[str, bool]] = []
-    in_fence = False
-    for raw_line in tasks_body.splitlines():
-        stripped = raw_line.strip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
-            continue
-        if in_fence or not stripped:
-            continue
-        if stripped.startswith("<!--") and stripped.endswith("-->"):
-            continue
-        match = TASK_CONTENT_RE.match(stripped)
-        if match:
-            items.append((match.group(2).strip(), match.group(1) in ("x", "X")))
-    return items
+def _check_tasks(tasks_body: str) -> List[str]:
+    """任务章节：两列 Markdown 表格（任务项/验收标准）及验收材料证明校验。"""
+    return _parse_tasks(tasks_body)[1]
+
+
+def _task_rows(tasks_body: str) -> List[Tuple[str, str, bool]]:
+    """提取任务表格有效行 (任务文本, 验收标准, 是否勾选)，忽略围栏代码块与单行注释。"""
+    return _parse_tasks(tasks_body)[0]
 
 
 def _text_platforms(text: str) -> List[str]:
@@ -406,8 +592,8 @@ def _check_cross_platform_task_split(
     tasks_body: str, required: List[str]
 ) -> List[str]:
     """跨平台待办的任务需按端拆分：至少两条不同任务行分别匹配所需平台。"""
-    items = _task_checkbox_lines(tasks_body)
-    lines = [(_text_platforms(content), content) for content, _ in items]
+    items = _task_rows(tasks_body)
+    lines = [(_text_platforms(task_text), task_text) for task_text, _a, _c in items]
     if required == ["two-distinct"]:
         for i in range(len(lines)):
             for j in range(i + 1, len(lines)):
@@ -424,17 +610,17 @@ def _check_cross_platform_task_split(
 def _unchecked_platform_tasks(
     tasks_body: str, required: List[str]
 ) -> List[str]:
-    """跨平台 done/checked 下仍未勾选的分端任务行。"""
+    """跨平台 completed/checked 下仍未勾选的分端任务行。"""
     allowed = ["windows", "linux"] if required != ["two-distinct"] else list(
         CROSS_PLATFORM_PLATFORMS
     )
     unchecked: List[str] = []
-    for content, checked in _task_checkbox_lines(tasks_body):
+    for task_text, _accept, checked in _task_rows(tasks_body):
         if checked:
             continue
-        hits = _text_platforms(content)
+        hits = _text_platforms(task_text)
         if any(platform in allowed for platform in hits):
-            unchecked.append(content)
+            unchecked.append(task_text)
     return unchecked
 
 
@@ -717,7 +903,7 @@ def _temp_path_refs(verify_body: str) -> List[str]:
 def _has_verification_record(
     root: Path, doc_path: Path, verify_body: str
 ) -> bool:
-    """``type: bug`` + ``status`` 为 done/checked 的真实验证记录判据。"""
+    """``type: bug`` + ``status`` 为 completed/checked 的真实验证记录判据。"""
     # ① 证据引用：必须是已落盘的真实证据（record.json 存在）
     if _has_evidence_record(root, verify_body):
         return True
@@ -777,12 +963,12 @@ def check(root: Any, path: Any) -> List[str]:
     doc_type = ((meta or {}).get("type") or "").strip().lower()
     status = ((meta or {}).get("status") or "").strip().lower()
 
-    if required and status in ("done", "checked") and "任务" in bodies:
+    if required and status in ("completed", "checked") and "任务" in bodies:
         unchecked = _unchecked_platform_tasks(bodies["任务"], required)
         if unchecked:
             problems.append(
-                "跨平台待办状态为 {} 但分端任务仍未勾选（{}）；未实测端任务保持 `- [ ]` 时"
-                "整条待办应为 needs-manual-verify，不得 done/checked".format(
+                "跨平台待办状态为 {} 但分端任务仍未勾选（{}）；未实测端任务保持 `[ ]` 时"
+                "整条待办应为 needs-manual-verify，不得 completed/checked".format(
                     status, "、".join(item[:60] for item in unchecked)
                 )
             )
@@ -825,16 +1011,16 @@ def check(root: Any, path: Any) -> List[str]:
                 _build_accept_record(record) for record in records
             ):
                 problems.append(BUILD_ACCEPTANCE_PROBLEM)
-        elif status == "done" and required:
+        elif status == "completed" and required:
             records = _referenced_evidence_records(root_path, verify_body)
-            problems.extend(_check_platform_evidence(records, required, "done"))
+            problems.extend(_check_platform_evidence(records, required, "completed"))
         if (
             doc_type == "bug"
-            and status in ("done", "checked")
+            and status in ("completed", "checked")
             and not _has_verification_record(root_path, doc_path, verify_body)
         ):
             problems.append(
-                "缺少验证记录/证据（done/checked 的 bug 待办需在「验证」章节给出已落盘证据 id、"
+                "缺少验证记录/证据（completed/checked 的 bug 待办需在「验证」章节给出已落盘证据 id、"
                 "用户验证轮次/表格，或引用同名附件目录中的截图/录屏等媒体文件）"
             )
     return problems
@@ -997,8 +1183,9 @@ def run(args: Any) -> int:
         print("ahac plans archive [--dry-run] [--json]")
         print(
             "  check：按模板 templates/plans-todo.md 校验固定待办格式"
-            "（四字段 frontmatter 与枚举值/固定章节顺序/任务复选项/进展 `- YYYY-MM-DD HH:MM:SS ` 行/验证记录）；"
-            "archive：归档 checked/aborted 待办（done 留在 plans/ 等待校验）"
+            "（四字段 frontmatter 与枚举值/固定章节顺序/任务两列表格（任务项/验收标准）与材料证明/"
+            "进展 `- YYYY-MM-DD HH:MM:SS ` 行/验证记录）；"
+            "archive：归档 checked/aborted 待办（completed 留在 plans/ 等待校验）"
         )
         return 0
 

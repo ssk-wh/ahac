@@ -172,8 +172,10 @@ def _bug_doc(evidence_id: str, status: str = "checked") -> str:
         "定位失败断言并修正实现。\n"
         "\n"
         "## 任务\n"
-        "- [x] 复现并定位\n"
-        "- [x] 修复并验证\n"
+        "| 任务项 | 验收标准 |\n"
+        "| --- | --- |\n"
+        "| [✓] 复现并定位 | 运行复现命令并保存日志附件，断言与报错一致 |\n"
+        "| [✓] 修复并验证 | 运行验证命令并保存日志附件，断言测试通过 |\n"
         "\n"
         "## 验证\n"
         "- 证据 id: {eid}\n"
@@ -184,7 +186,7 @@ def _bug_doc(evidence_id: str, status: str = "checked") -> str:
         "\n"
         "## 进展\n"
         "- 2026-12-30 12:00:00 复现问题并创建待办\n"
-        "- 2026-12-30 12:02:00 修复完成，置 done 等待校验\n"
+        "- 2026-12-30 12:02:00 修复完成，置 completed 等待校验\n"
         "- 2026-12-30 12:03:00 校验通过并固化证据，置 checked\n"
     ).format(status=status, eid=evidence_id)
 
@@ -351,20 +353,20 @@ class E2EFixtureTest(unittest.TestCase):
             self.assertTrue(ev_record.is_file())
             evidence_id = ev["id"]
 
-            # 6) plans：建 bug 待办 done（留 plans/ 等待校验，不归档）→ checked（固化证据）→ check → archive
+            # 6) plans：建 bug 待办 completed（留 plans/ 等待校验，不归档）→ checked（固化证据）→ check → archive
             bug_md = root / "plans" / "20261230-bug-demo.md"
             attach = root / "plans" / "20261230-bug-demo" / "1.png"
             attach.parent.mkdir(parents=True, exist_ok=True)
             attach.write_bytes(b"\x89PNG\r\n\x1a\n")
 
-            _write_text(bug_md, _bug_doc(evidence_id, status="done"))
+            _write_text(bug_md, _bug_doc(evidence_id, status="completed"))
             rc, out, err = _run(root, env, "plans", "archive", "--dry-run", "--json")
             self.assertEqual(rc, 0, err)
             done_arch = _json(out)
             self.assertEqual(done_arch["archived"], [])
             self.assertEqual(done_arch["refused"], [])
             self.assertIn("plans/20261230-bug-demo.md", done_arch["skipped"])
-            self.assertTrue(bug_md.is_file(), "done 待办应留在 plans/ 等待校验")
+            self.assertTrue(bug_md.is_file(), "completed 待办应留在 plans/ 等待校验")
 
             _write_text(bug_md, _bug_doc(evidence_id, status="checked"))
             rc, out, err = _run(root, env, "plans", "check", "plans/20261230-bug-demo.md", "--json")

@@ -323,7 +323,7 @@ class MetricsComputeTest(unittest.TestCase):
             )
             done = write_text(
                 plans / "20261203-done.md",
-                "---\ntitle: 已完成\nstatus: done\n---\n\n# 已完成\n",
+                "---\ntitle: 已完成\nstatus: completed\n---\n\n# 已完成\n",
             )
             now = time.time()
             os.utime(str(old), (now - (12 * 86400 + 7200), now - (12 * 86400 + 7200)))

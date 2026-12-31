@@ -23,7 +23,7 @@ CLAUDE_TEXT = ("# 项目指令\n" + "常驻规则说明。" * 30)[:120]
 RULE_TEXT = "# 规则\n" + "规则内容。" * 8
 PLAN_OLD_TEXT = "---\ntitle: 示例待办\nstatus: in_progress\n---\n\n# 示例待办\n\n- [ ] 待完成\n"
 PLAN_FRESH_TEXT = "---\ntitle: 新待办\nstatus: in_progress\n---\n\n# 新待办\n"
-PLAN_DONE_TEXT = "---\ntitle: 已完成\nstatus: done\n---\n\n# 已完成\n"
+PLAN_DONE_TEXT = "---\ntitle: 已完成\nstatus: completed\n---\n\n# 已完成\n"
 
 
 def write_text(path: Path, text: str) -> Path:

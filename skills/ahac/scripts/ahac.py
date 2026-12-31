@@ -124,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
                 nargs="?",
                 default=None,
                 choices=["check", "archive"],
-                help="check：校验待办格式/验证记录/固化校验证据；archive：归档 checked/aborted 待办（done 留在 plans/ 等待校验；缺省打印用法）",
+                help="check：校验待办格式（含任务项/验收标准表格与材料证明）/验证记录/固化校验证据；archive：归档 checked/aborted 待办（completed 留在 plans/ 等待校验；缺省打印用法）",
             )
             sp.add_argument("path", nargs="?", default=None, help="待办文档路径（plans check）")
             sp.add_argument(

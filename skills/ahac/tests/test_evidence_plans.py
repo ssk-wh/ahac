@@ -37,6 +37,22 @@ def write_text(path: Path, text: str) -> Path:
     return path
 
 
+DEFAULT_ACCEPT = "实际执行验证命令并留证据 id，日志附件断言通过"
+BUILD_ACCEPT = (
+    "真实执行构建命令 exit_code=0 且检测到构建产物 dist/app.bin（artifact_found=true）"
+)
+
+
+def task_row(mark: str = " ", task: str = "任务一", accept: str = DEFAULT_ACCEPT) -> str:
+    """生成一行任务表格（「任务项」「验收标准」两列）。"""
+    return "| [{}] {} | {} |".format(mark, task, accept)
+
+
+def tasks_table(*rows: str) -> str:
+    """拼出固定表头的任务表格；rows 为 ``task_row(...)`` 或自定义表格行。"""
+    return "\n".join(["| 任务项 | 验收标准 |", "| --- | --- |"] + list(rows))
+
+
 def make_doc(
     type_: str = "feature",
     status: str = "in_progress",
@@ -46,7 +62,7 @@ def make_doc(
     background: str = "背景说明",
     goal: str = "- 目标一",
     design: str = "设计说明",
-    tasks: str = "- [ ] 任务一",
+    tasks: str | None = None,
     verify: str = "（验证方式与证据）",
     state: str = "- 下一步动作",
     progress: str = "- 2026-12-30 12:00:00 创建待办",
@@ -54,6 +70,8 @@ def make_doc(
     progress_heading: str = "当前状态 / 下一步",
 ) -> str:
     """拼一份待办文档；``sections`` 可传自定义顺序的 (heading, body) 列表。"""
+    if tasks is None:
+        tasks = tasks_table(task_row())
     fm = (
         "---\n"
         "type: {}\n"
@@ -271,9 +289,9 @@ class PlansCheckTest(unittest.TestCase):
             rec = evidence.add_evidence(root, py_cmd("print('ok')"), "verify-fix")
             doc = make_doc(
                 type_="bug",
-                status="done",
+                status="completed",
                 verify="- 修复后重新运行测试通过，证据 id: {}".format(rec["id"]),
-                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 done",
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 completed",
             )
             path = make_plan(root, "20261230-bug-demo", doc)
             self.assertEqual(plans_cmd.check(root, path), [])
@@ -294,7 +312,7 @@ class PlansCheckTest(unittest.TestCase):
                 ("背景", "背景说明"),
                 ("设计", "设计说明"),
                 ("目标", "- 目标一"),
-                ("任务", "- [ ] 任务一"),
+                ("任务", tasks_table(task_row())),
                 ("验证", "无"),
                 ("当前状态 / 下一步", "- 下一步"),
                 ("进展", "- 2026-12-30 12:00:00 创建待办"),
@@ -313,7 +331,7 @@ class PlansCheckTest(unittest.TestCase):
                 ("背景", "背景说明"),
                 ("目标", "- 目标一"),
                 ("设计", "设计说明"),
-                ("任务", "- [ ] 任务一"),
+                ("任务", tasks_table(task_row())),
                 ("验证", "无"),
                 ("当前状态 / 下一步", "- 下一步"),
             ]
@@ -367,7 +385,7 @@ class PlansCheckTest(unittest.TestCase):
                 "type: bug            # bug | feature | chore | docs\n",
             ).replace(
                 "status: in_progress\n",
-                "status: in_progress  # draft | in_progress | needs-manual-verify | done | checked | aborted\n",
+                "status: in_progress  # draft | in_progress | completed | needs-manual-verify | checked | aborted\n",
             ).replace("priority: P1\n", "priority: P1         # P0 | P1 | P2\n")
             path_c = make_plan(root, "20261230-fm-comment", commented)
             self.assertEqual(plans_cmd.check(root, path_c), [])
@@ -401,20 +419,220 @@ class PlansCheckTest(unittest.TestCase):
                     any("created" in p for p in problems), "{}: {}".format(bad_created, problems)
                 )
 
-    def test_check_tasks_must_be_checkboxes(self):
+    def test_check_tasks_table_format_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")
-            # 任务章节没有复选项
-            no_check = make_doc(tasks="（待补充任务）")
-            problems = plans_cmd.check(root, make_plan(root, "20261230-task-none", no_check))
-            self.assertTrue(any("复选项" in p for p in problems), problems)
-            # 非复选列表项
-            plain = make_doc(tasks="- 任务一\n- [ ] 任务二")
-            problems = plans_cmd.check(root, make_plan(root, "20261230-task-plain", plain))
-            self.assertTrue(any("复选项" in p for p in problems), problems)
-            # 未勾选/已勾选 + 缩进续行均通过
-            ok = make_doc(tasks="- [ ] 任务一\n- [x] 已完成任务\n  - 续行说明\n- [X] 大写勾选")
+            # 未勾选 [ ]、对勾 [✓]、旧写法 [x]/[X]/[✔] 与单元格内 `- [ ]` 均接受
+            ok = make_doc(
+                tasks=tasks_table(
+                    task_row(" ", "任务一"),
+                    task_row("✓", "任务二"),
+                    task_row("x", "任务三"),
+                    task_row("X", "任务四"),
+                    task_row("✔", "任务五"),
+                    "| - [ ] 任务六 | {} |".format(DEFAULT_ACCEPT),
+                )
+            )
             self.assertEqual(plans_cmd.check(root, make_plan(root, "20261230-task-ok", ok)), [])
+            # 允许省略首尾竖线、表头/单元格带空格
+            rows = make_doc().split("## 任务\n")[1].split("\n## 验证")[0]
+            self.assertIn("| 任务项 | 验收标准 |", rows)
+            no_outer = make_doc(
+                tasks="任务项 | 验收标准\n--- | ---\n[ ] 任务一 | {}".format(DEFAULT_ACCEPT)
+            )
+            self.assertEqual(
+                plans_cmd.check(root, make_plan(root, "20261230-task-no-outer-pipe", no_outer)),
+                [],
+            )
+            # 解析结果：对勾/旧写法按已完成处理，未勾选为 False
+            ok_tasks = ok.split("## 任务\n")[1].split("\n## 验证")[0]
+            items, problems = plans_cmd._parse_tasks(ok_tasks)
+            self.assertEqual(problems, [])
+            self.assertEqual(
+                [checked for _t, _a, checked in items],
+                [False, True, True, True, True, False],
+            )
+
+    def test_check_old_checkbox_list_rejected_with_clear_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            for name, tasks in (
+                ("old-unchecked", "- [ ] 任务一"),
+                ("old-checked", "- [x] 任务一\n- [ ] 任务二"),
+                ("plain", "- 任务一\n- [ ] 任务二"),
+                ("placeholder", "（待补充任务）"),
+            ):
+                doc = make_doc(tasks=tasks)
+                problems = plans_cmd.check(
+                    root, make_plan(root, "20261230-task-" + name, doc)
+                )
+                joined = "\n".join(problems)
+                self.assertTrue(problems, "{} 应被拒绝".format(name))
+                self.assertIn("任务项", joined, name)
+                self.assertIn("验收标准", joined, name)
+                self.assertIn("表格", joined, name)
+                self.assertIn("[ ]", joined, name)
+
+    def test_check_task_table_malformed_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            cases = {
+                "bad-header": (
+                    "| 任务 | 验收 |\n| --- | --- |\n| [ ] 任务一 | {} |".format(DEFAULT_ACCEPT),
+                    ["任务项", "验收标准"],
+                ),
+                "no-sep": (
+                    "| 任务项 | 验收标准 |\n| [ ] 任务一 | {} |".format(DEFAULT_ACCEPT),
+                    ["分隔行"],
+                ),
+                "no-data": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |",
+                    ["至少需要一行"],
+                ),
+                "three-cols": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |\n| [ ] 任务一 | {} | 多余 |".format(
+                        DEFAULT_ACCEPT
+                    ),
+                    ["两列"],
+                ),
+                "no-marker": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |\n| 任务一 | {} |".format(
+                        DEFAULT_ACCEPT
+                    ),
+                    ["任务项", "[✓]", "[ ]"],
+                ),
+                "bad-marker": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |\n| [❌] 任务一 | {} |".format(
+                        DEFAULT_ACCEPT
+                    ),
+                    ["对勾", "[✓]"],
+                ),
+                "empty-task": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |\n| [ ]  | {} |".format(
+                        DEFAULT_ACCEPT
+                    ),
+                    ["缺少任务内容"],
+                ),
+                "empty-accept": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |\n| [ ] 任务一 |  |",
+                    ["验收标准", "不能为空"],
+                ),
+                "placeholder": (
+                    "| 任务项 | 验收标准 |\n| --- | --- |\n| [ ] 任务一 | （验收标准写这里） |",
+                    ["占位符"],
+                ),
+            }
+            for name, (tasks, expected) in cases.items():
+                problems = plans_cmd.check(
+                    root, make_plan(root, "20261230-task-" + name, make_doc(tasks=tasks))
+                )
+                joined = "\n".join(problems)
+                self.assertTrue(problems, "{} 应被拒绝".format(name))
+                for token in expected:
+                    self.assertIn(token, joined, "{}: {}".format(name, problems))
+
+    def test_check_acceptance_material_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            good_rows = {
+                "build-artifact": task_row(
+                    " ",
+                    "构建 Linux 版",
+                    "真实执行构建命令 exit_code=0 且检测到新构建产物 dist/app.bin"
+                    "（--artifact，artifact_found=true）",
+                ),
+                "compile-generated": task_row(
+                    " ",
+                    "编译工程",
+                    "执行 cmake --build build exit_code=0，检测到生成文件 build/app",
+                ),
+                "deploy-version": task_row(
+                    " ",
+                    "部署到测试机",
+                    "确认部署成功，核对部署路径 /opt/app 文件版本号/哈希与本次产物一致并留日志证据",
+                ),
+                "ui-screenshot": task_row(
+                    " ", "删除弹窗多余文字", "有修复前后对比截图（同名附件目录，前后各一张）"
+                ),
+                "general-log": task_row(
+                    " ", "整理文档", "运行 pytest 并保存日志附件，断言测试通过"
+                ),
+                "dependency-install-not-deploy": task_row(
+                    " ",
+                    "安装依赖并运行测试",
+                    "执行 pytest 并保存日志附件，断言通过（exit_code=0）",
+                ),
+            }
+            for name, row in good_rows.items():
+                doc = make_doc(tasks=tasks_table(row))
+                problems = plans_cmd.check(
+                    root, make_plan(root, "20261230-acc-ok-" + name, doc)
+                )
+                self.assertEqual(problems, [], "{} 应通过: {}".format(name, problems))
+
+            bad_rows = {
+                "vague-done": ("任务一", "完成", "实际材料证明"),
+                "vague-already": ("任务一", "已完成", "实际材料证明"),
+                "vague-pass": ("任务一", "验证通过", "实际材料证明"),
+                "vague-script": ("任务一", "有构建脚本", "实际材料证明"),
+                "vague-manifest": ("任务一", "能力清单列出命令", "实际材料证明"),
+                "vague-capability": ("任务一", "识别到能力", "实际材料证明"),
+                "manifest-not-run": (
+                    "任务一",
+                    "能力清单列出命令，尚未执行构建",
+                    "实际材料证明",
+                ),
+                "build-no-artifact": (
+                    "构建 Linux 版",
+                    "真实执行构建命令，exit_code=0 构建成功，日志已保存",
+                    "产物",
+                ),
+                "build-no-exec": (
+                    "构建 Linux 版",
+                    "检测到构建产物 dist/app.bin 并留存日志",
+                    "构建类",
+                ),
+                "deploy-no-version": (
+                    "部署到测试机",
+                    "执行部署命令 exit_code=0 并保存日志附件",
+                    "新版本",
+                ),
+                "ui-no-screenshot": (
+                    "修改弹窗文案",
+                    "界面显示新文案已更新并留存日志",
+                    "截图",
+                ),
+            }
+            for name, (task, accept, expected) in bad_rows.items():
+                doc = make_doc(tasks=tasks_table(task_row(" ", task, accept)))
+                problems = plans_cmd.check(
+                    root, make_plan(root, "20261230-acc-bad-" + name, doc)
+                )
+                joined = "\n".join(problems)
+                self.assertTrue(problems, "{} 应被拒绝".format(name))
+                self.assertIn(expected, joined, "{}: {}".format(name, problems))
+
+    def test_status_done_rejected_and_completed_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            self.assertIn("completed", plans_cmd.ALLOWED_STATUS)
+            self.assertNotIn("done", plans_cmd.ALLOWED_STATUS)
+            self.assertNotIn("completed", plans_cmd.ARCHIVE_STATUS)
+            old_done = make_doc(type_="docs", status="done", verify="已完成")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-old-done", old_done))
+            joined = "\n".join(problems)
+            self.assertIn("status 非法", joined)
+            self.assertIn("done", joined)
+            self.assertIn("completed", joined)
+            completed = make_doc(
+                type_="docs",
+                status="completed",
+                verify="已完成",
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 completed",
+            )
+            self.assertEqual(
+                plans_cmd.check(root, make_plan(root, "20261230-completed", completed)), []
+            )
 
     def test_check_progress_requires_leading_dash_and_timestamp(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -444,7 +662,7 @@ class PlansCheckTest(unittest.TestCase):
             doc = (
                 "---\n"
                 "type: bug            # bug | feature | chore | docs\n"
-                "status: in_progress  # draft | in_progress | needs-manual-verify | done | checked | aborted\n"
+                "status: in_progress  # draft | in_progress | completed | needs-manual-verify | checked | aborted\n"
                 "priority: P1         # P0 | P1 | P2\n"
                 "created: 2026-12-30    # YYYY-MM-DD\n"
                 "---\n\n"
@@ -452,7 +670,11 @@ class PlansCheckTest(unittest.TestCase):
                 "## 背景\n现象说明\n\n"
                 "## 目标\n- 修复后正常启动\n\n"
                 "## 设计\n定位根因并修复\n\n"
-                "## 任务\n- [ ] 复现并留证据\n- [x] 定位根因\n\n"
+                "## 任务\n"
+                "| 任务项 | 验收标准 |\n"
+                "| --- | --- |\n"
+                "| [ ] 复现并留证据 | 执行复现命令并留证据 id，日志附件断言预期失败 |\n"
+                "| [✓] 定位根因 | 修复后执行验证命令并留日志附件，断言测试通过 |\n\n"
                 "## 验证\n（待验证）\n\n"
                 "## 当前状态 / 下一步\n- 继续复现\n\n"
                 "## 进展\n- 2026-12-30 10:00:00 创建待办，开始复现\n"
@@ -469,7 +691,7 @@ class PlansCheckTest(unittest.TestCase):
                 "| --- | --- | --- | --- | --- |\n"
                 "| 1 | 2026-12-30 13:00:00 | 用户 | 真机复现 | 通过 |\n"
             )
-            doc = make_doc(type_="bug", status="done", verify=verify)
+            doc = make_doc(type_="bug", status="completed", verify=verify)
             path = make_plan(root, "20261230-user-verify", doc)
             self.assertEqual(plans_cmd.check(root, path), [])
 
@@ -483,14 +705,14 @@ class PlansCheckTest(unittest.TestCase):
             )
             doc = make_doc(
                 type_="bug",
-                status="done",
+                status="completed",
                 verify="人工审核截图：`plans/{}/01-修复后截图.png`".format(stem),
             )
             path = make_plan(root, stem, doc)
             self.assertEqual(plans_cmd.check(root, path), [])
 
             # 附件存在但验证章节未提及时仍拒绝
-            doc2 = make_doc(type_="bug", status="done", verify="已验证")
+            doc2 = make_doc(type_="bug", status="completed", verify="已验证")
             path2 = make_plan(root, stem + "-unmentioned", doc2)
             write_text(
                 root / "plans" / (stem + "-unmentioned") / "01.png",
@@ -528,20 +750,20 @@ class PlansCheckTest(unittest.TestCase):
                 "| --- | --- | --- | --- | --- |\n"
                 "| 1 | 2026-12-30 13:00:00 | 用户 | 真机复现 | 不通过 |\n"
             )
-            doc_fail = make_doc(type_="bug", status="done", verify=verify_fail)
+            doc_fail = make_doc(type_="bug", status="completed", verify=verify_fail)
             path_fail = make_plan(root, "20261230-user-verify-fail", doc_fail)
             problems = plans_cmd.check(root, path_fail)
             self.assertTrue(any("验证记录" in p for p in problems), problems)
 
             verify_pass = verify_fail.replace("不通过", "通过")
-            doc_pass = make_doc(type_="bug", status="done", verify=verify_pass)
+            doc_pass = make_doc(type_="bug", status="completed", verify=verify_pass)
             path_pass = make_plan(root, "20261230-user-verify-pass", doc_pass)
             self.assertEqual(plans_cmd.check(root, path_pass), [])
 
     def test_check_non_bug_done_doc_needs_no_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")
-            doc = make_doc(type_="docs", status="done", verify="已完成")
+            doc = make_doc(type_="docs", status="completed", verify="已完成")
             path = make_plan(root, "20261230-docs-done", doc)
             self.assertEqual(plans_cmd.check(root, path), [])
 
@@ -575,13 +797,13 @@ class PlansCheckTest(unittest.TestCase):
                 status="checked",
                 verify="- 修复后测试通过，证据 id: {}".format(rec["id"]),
                 progress="- 2026-12-30 12:00:00 创建待办\n"
-                "- 2026-12-30 12:10:00 置为 done 等待校验\n"
+                "- 2026-12-30 12:10:00 置为 completed 等待校验\n"
                 "- 2026-12-30 12:20:00 校验通过，置为 checked",
             )
             path = make_plan(root, "20261230-bug-checked", doc)
             self.assertEqual(plans_cmd.check(root, path), [])
 
-            # 仅 done 的 checked 证据仍合法；但 checked 的固化证据规则只对 checked 强制
+            # completed 不强制固化证据；checked 的固化证据规则只对 checked 强制
             tmp_doc = make_plan(
                 root,
                 "20261230-bug-checked-nov",
@@ -735,9 +957,9 @@ class PlansCheckTest(unittest.TestCase):
                 self._write_platform_record(
                     root, linux_id, "linux", artifact_rel=linux_artifact
                 )
-            cross_tasks = (
-                "- [x] 在 Windows 实机构建并留产物证据\n"
-                "- [x] 在 Linux 实机/CI 构建并留产物证据"
+            cross_tasks = tasks_table(
+                task_row("✓", "在 Windows 实机构建并留产物证据", BUILD_ACCEPT),
+                task_row("✓", "在 Linux 实机/CI 构建并留产物证据", BUILD_ACCEPT),
             )
 
             stem_one = "20261230-cross-only-host"
@@ -832,7 +1054,7 @@ class PlansCheckTest(unittest.TestCase):
                 status="in_progress",
                 title="双端构建支持",
                 background="需要支持 Windows 与 Linux 双端",
-                tasks="- [ ] 在双端构建并验证",
+                tasks=tasks_table(task_row(" ", "在双端构建并验证", BUILD_ACCEPT)),
             )
             problems = plans_cmd.check(
                 root, make_plan(root, "20261230-cross-unsplit", doc_bad)
@@ -845,7 +1067,9 @@ class PlansCheckTest(unittest.TestCase):
             doc_same = make_doc(
                 status="in_progress",
                 title="双端构建支持",
-                tasks="- [ ] 在 Windows 与 Linux 双端构建并验证",
+                tasks=tasks_table(
+                    task_row(" ", "在 Windows 与 Linux 双端构建并验证", BUILD_ACCEPT)
+                ),
             )
             problems_same = plans_cmd.check(
                 root, make_plan(root, "20261230-cross-same-line", doc_same)
@@ -858,9 +1082,9 @@ class PlansCheckTest(unittest.TestCase):
                 status="in_progress",
                 title="双端构建支持",
                 background="需要支持 Windows 与 Linux 双端",
-                tasks=(
-                    "- [ ] 在 Windows 实机构建并留产物证据\n"
-                    "- [ ] 在 Linux 实机/CI 构建并留产物证据"
+                tasks=tasks_table(
+                    task_row(" ", "在 Windows 实机构建并留产物证据", BUILD_ACCEPT),
+                    task_row(" ", "在 Linux 实机/CI 构建并留产物证据", BUILD_ACCEPT),
                 ),
             )
             self.assertEqual(
@@ -871,7 +1095,7 @@ class PlansCheckTest(unittest.TestCase):
             )
             # 单平台待办不受拆分规则影响
             single = make_doc(
-                status="in_progress", title="普通功能", tasks="- [ ] 任务一"
+                status="in_progress", title="普通功能", tasks=tasks_table(task_row())
             )
             self.assertEqual(
                 plans_cmd.check(
@@ -887,13 +1111,19 @@ class PlansCheckTest(unittest.TestCase):
             other = "linux" if host == "windows" else "windows"
             other_label = "Linux" if other == "linux" else "Windows"
             rec = evidence.add_evidence(root, py_cmd("print('ok')"), "cross-done-host")
-            tasks_partial = (
-                "- [x] {} 端实测\n- [ ] {} 端实测"
-            ).format("Windows" if host == "windows" else "Linux", other_label)
+            partial_accept = "执行实测命令并保存日志附件，证据 id 落盘"
+            tasks_partial = tasks_table(
+                task_row(
+                    "✓",
+                    "{} 端实测".format("Windows" if host == "windows" else "Linux"),
+                    partial_accept,
+                ),
+                task_row(" ", "{} 端实测".format(other_label), partial_accept),
+            )
             # 未勾选另一端 + done → 拒绝并提示 needs-manual-verify
             doc_done = make_doc(
                 type_="feature",
-                status="done",
+                status="completed",
                 title="双端功能对齐",
                 background="Windows 与 Linux 双端",
                 tasks=tasks_partial,
@@ -904,12 +1134,12 @@ class PlansCheckTest(unittest.TestCase):
             )
             joined = "\n".join(problems)
             self.assertIn(
-                "跨平台待办 done 需要 Windows 与 Linux 各自持久证据", joined
+                "跨平台待办 completed 需要 Windows 与 Linux 各自持久证据", joined
             )
             self.assertTrue(
                 any("needs-manual-verify" in p for p in problems), problems
             )
-            # 未实测端保持 - [ ] 且状态 needs-manual-verify → 通过
+            # 未实测端保持 [ ] 且状态 needs-manual-verify → 通过
             doc_manual = make_doc(
                 type_="feature",
                 status="needs-manual-verify",
@@ -930,7 +1160,10 @@ class PlansCheckTest(unittest.TestCase):
                 status="checked",
                 title="双端功能对齐",
                 background="Windows 与 Linux 双端",
-                tasks="- [x] Windows 端实测\n- [x] Linux 端实测",
+                tasks=tasks_table(
+                    task_row("✓", "Windows 端实测", "执行实测命令并保存日志附件，证据 id 落盘"),
+                    task_row("✓", "Linux 端实测", "执行实测命令并保存日志附件，证据 id 落盘"),
+                ),
                 verify="当前主机证据 id: {}".format(rec["id"]),
             )
             problems_checked = plans_cmd.check(
@@ -958,7 +1191,7 @@ class PlansCheckTest(unittest.TestCase):
                 type_="feature",
                 status="checked",
                 title="Linux 构建验证",
-                tasks="- [x] 构建并验证，留证据",
+                tasks=tasks_table(task_row("✓", "构建并验证，留证据", BUILD_ACCEPT)),
                 verify="构建成功，证据 id: {}".format(rec_no_art["id"]),
             )
             problems1 = plans_cmd.check(
@@ -977,7 +1210,7 @@ class PlansCheckTest(unittest.TestCase):
                 type_="feature",
                 status="checked",
                 title="Linux 构建验证",
-                tasks="- [x] 构建并验证，留证据",
+                tasks=tasks_table(task_row("✓", "构建并验证，留证据", BUILD_ACCEPT)),
                 verify="构建成功，证据 id: {}".format(rec_missing["id"]),
             )
             problems2 = plans_cmd.check(
@@ -996,7 +1229,7 @@ class PlansCheckTest(unittest.TestCase):
                 type_="feature",
                 status="checked",
                 title="Linux 构建验证",
-                tasks="- [x] 构建并验证，留证据",
+                tasks=tasks_table(task_row("✓", "构建并验证，留证据", BUILD_ACCEPT)),
                 verify="构建命令，证据 id: {}".format(rec_fail["id"]),
             )
             problems3 = plans_cmd.check(
@@ -1017,7 +1250,7 @@ class PlansCheckTest(unittest.TestCase):
                 type_="feature",
                 status="checked",
                 title="Linux 构建验证",
-                tasks="- [x] 构建并验证，留证据",
+                tasks=tasks_table(task_row("✓", "构建并验证，留证据", BUILD_ACCEPT)),
                 verify="构建成功并检测到产物，证据 id: {}".format(rec_ok["id"]),
                 progress="- 2026-12-30 12:00:00 创建待办\n"
                 "- 2026-12-30 12:30:00 构建成功并校验通过",
@@ -1038,7 +1271,9 @@ class PlansCheckTest(unittest.TestCase):
                 type_="docs",
                 status="checked",
                 title="文档整理",
-                tasks="- [x] 整理文档",
+                tasks=tasks_table(
+                    task_row("✓", "整理文档", "核对文档 diff 文件并留附件，断言校验通过")
+                ),
                 verify="校验通过，证据 id: {}".format(rec_plain["id"]),
             )
             self.assertEqual(
@@ -1068,9 +1303,9 @@ class PlansCheckTest(unittest.TestCase):
                 self._write_platform_record(
                     root, linux_id, "linux", artifact_rel="dist/linux-app"
                 )
-            tasks = (
-                "- [x] Windows 端真实构建并留产物证据\n"
-                "- [x] Linux 端真实构建并留产物证据"
+            tasks = tasks_table(
+                task_row("✓", "Windows 端真实构建并留产物证据", BUILD_ACCEPT),
+                task_row("✓", "Linux 端真实构建并留产物证据", BUILD_ACCEPT),
             )
             doc_ok = make_doc(
                 type_="feature",
@@ -1175,26 +1410,26 @@ class PlansCheckTest(unittest.TestCase):
 
 
 class PlansArchiveTest(unittest.TestCase):
-    def test_done_bug_doc_not_archived_until_checked(self):
+    def test_completed_bug_doc_not_archived_until_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")
             rec = evidence.add_evidence(root, py_cmd("print('ok')"), "done-wait")
             stem = "20261230-bug-done-wait"
             doc = make_doc(
                 type_="bug",
-                status="done",
+                status="completed",
                 verify="证据 id: {}".format(rec["id"]),
-                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 done",
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 completed",
             )
             path = make_plan(root, stem, doc)
-            # done 仅校验验证记录，格式/记录通过
+            # completed 仅校验验证记录，格式/记录通过
             self.assertEqual(plans_cmd.check(root, path), [])
 
             result = plans_cmd.archive(root)
             self.assertEqual(result["archived"], [])
             self.assertEqual(result["refused"], [])
             self.assertIn("plans/{}.md".format(stem), result["skipped"])
-            self.assertTrue(path.is_file(), "done 待办应留在 plans/ 顶层等待校验")
+            self.assertTrue(path.is_file(), "completed 待办应留在 plans/ 顶层等待校验")
             self.assertFalse(
                 (root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).exists()
             )
@@ -1326,8 +1561,8 @@ class PlansArchiveTest(unittest.TestCase):
             )
             make_plan(
                 root,
-                "20261230-done",
-                make_doc(type_="bug", status="done", verify="已完成待校验"),
+                "20261230-completed",
+                make_doc(type_="bug", status="completed", verify="已完成待校验"),
             )
             result = plans_cmd.archive(root)
             self.assertEqual(result["archived"], [])
@@ -1335,12 +1570,12 @@ class PlansArchiveTest(unittest.TestCase):
             self.assertTrue((root / "plans" / "20261230-wip.md").is_file())
             self.assertTrue((root / "plans" / "20261230-draft.md").is_file())
             self.assertTrue((root / "plans" / "20261230-manual.md").is_file())
-            self.assertTrue((root / "plans" / "20261230-done.md").is_file())
+            self.assertTrue((root / "plans" / "20261230-completed.md").is_file())
             self.assertFalse(
                 (root / "plans" / ARCHIVE_DIR_NAME / "20261230-manual.md").exists()
             )
             self.assertIn("plans/20261230-manual.md", result["skipped"])
-            self.assertIn("plans/20261230-done.md", result["skipped"])
+            self.assertIn("plans/20261230-completed.md", result["skipped"])
             self.assertEqual(len(result["skipped"]), 4)
 
     def test_archive_doc_move_failure_rolls_back_dir(self):

@@ -28,13 +28,13 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 | `/ahac:help` | 列出全部命令及一句话作用、用法示例与当前 `.harness/` 状态摘要（只读，不执行任何动作） | 本文件「模式路由」与「命令速查」 | 无（可附 `ahac status`） |
 | `/ahac:setup [目标]` | 扫描项目 → 访谈确认 goal → 生成 `.harness/` 底座、`AGENTS.md` 指令区块（已有 `CLAUDE.md` 的原有内容迁移到 `AGENTS.md`，随后把 `CLAUDE.md` 改为 `@ AGENTS.md` 固定指针；旧版 `CLAUDE.md` 区块一并迁移）、hook、`/ahac` 命令 → 能力 skill 识别 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac scan`、`ahac setup`、`ahac capabilities` |
 | `/ahac:evolve` | 回顾会话 → 摩擦分类 → 候选改进（证据/goal/metric/风险）→ 应用 → 到期验证 → 回滚/经验整理/value 复检 → 报告（可选、默认关闭：`ahac transcript extract` 生成纠正摘录草稿，需用户确认） | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac context`、`ahac transcript extract`、`ahac apply`、`ahac verify`、`ahac revert`、`ahac plans archive`、`ahac experience`、`ahac value recheck`、`ahac report` |
-| `/ahac:issue <描述>` | 两种明确用法：**只建档** `/ahac:issue 只建档 <描述>`（只建固定格式 `plans/` 待办，落盘即停不修复不跑证据）；**立即执行** `/ahac:issue <描述>` / `/ahac:issue 执行 <描述>` / `/ahac:issue 继续 plans/<文件>`（建档后继续：真实证据 → 修复验证 → `done` 等待校验 → 校验通过置 `checked` 固化证据或 `aborted`/无法实测 `needs-manual-verify` → 归档 → 经验沉淀） | [references/issue-protocol.md](references/issue-protocol.md)、[templates/plans-todo.md](templates/plans-todo.md) | `ahac evidence add`、`ahac plans check`、`ahac plans archive`、`ahac experience`（无独立 issue 子命令，待办由 `plans/` 跟踪） |
+| `/ahac:issue <描述>` | 两种明确用法：**只建档** `/ahac:issue 只建档 <描述>`（只建固定格式 `plans/` 待办，落盘即停不修复不跑证据）；**立即执行** `/ahac:issue <描述>` / `/ahac:issue 执行 <描述>` / `/ahac:issue 继续 plans/<文件>`（建档后继续：真实证据 → 修复验证 → `completed` 等待校验 → 校验通过置 `checked` 固化证据或 `aborted`/无法实测 `needs-manual-verify` → 归档 → 经验沉淀） | [references/issue-protocol.md](references/issue-protocol.md)、[templates/plans-todo.md](templates/plans-todo.md) | `ahac evidence add`、`ahac plans check`、`ahac plans archive`、`ahac experience`（无独立 issue 子命令，待办由 `plans/` 跟踪） |
 | `/ahac:capabilities [--verify]` | 识别 build/run/debug/test 能力（跨平台脚本生成 windows/linux 等平台变体），复用优先、缺失才生成 skill，仅当前主机实测，标 verified/partial/inferred | [references/capabilities.md](references/capabilities.md) | `ahac capabilities --verify` |
 | `/ahac:experience ...` | 分层经验：add/lookup/hit/list/promote/demote，三级处置顺序与权重整理 | [references/experience.md](references/experience.md) | `ahac experience` |
 | `/ahac:value ...` | 净价值表与周期复检（stale/回滚/裁剪建议） | [references/value.md](references/value.md) | `ahac value list`、`ahac value recheck` |
 | `/ahac:report` | 只读生成 Markdown 迭代报告（指标基线 vs 最新、价值分表、经验净价值、ROI 事实、健康检查 ahac lint） | [references/metrics.md](references/metrics.md)、[references/value.md](references/value.md) | `ahac report`、`ahac context`、`ahac status` |
 | `/ahac:lint` | 零 token 确定性体检（只读、不联网）：断链引用、经验/生成 skill frontmatter、生成 skill 描述触发词与正文行数、`plans/` 待办格式、INDEX 孤儿/缺失、常驻上下文预算与常驻经验条数、疑似密钥/个人路径、重复条目/模式/skill 名、规则与 goal 红线冲突提示 | [references/commands-guide.md](references/commands-guide.md)、[references/schemas.md](references/schemas.md) | `ahac lint`（`--json`、`--strict`） |
-| `/ahac:archive` | 归档待办（`plans` 待办的快捷入口）：把 `status: checked/aborted` 的 `plans/` 文档连同同名附件目录移入 `plans/已归档/`；`done` 留在 `plans/` 等待校验不归档；缺验证记录/固化校验证据或证据位于临时目录拒绝 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac plans check`、`ahac plans archive` |
+| `/ahac:archive` | 归档待办（`plans` 待办的快捷入口）：把 `status: checked/aborted` 的 `plans/` 文档连同同名附件目录移入 `plans/已归档/`；`completed` 留在 `plans/` 等待校验不归档；缺验证记录/固化校验证据或证据位于临时目录拒绝 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac plans check`、`ahac plans archive` |
 | `/ahac:revert <imp_id>` | 按快照回滚改进；文件漂移默认拒绝，`--force` 才覆盖 | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac revert` |
 | `/ahac:uninstall` | 拆除 hook、恢复 settings、移除指令区块；默认保留 `.harness/` 与已采纳改进 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac uninstall [--revert-all] [--purge]` |
 | 跨项目经验（curate） | 把通用模式回写到 skill 的 `references/patterns.md` | [references/self-learning.md](references/self-learning.md)、[references/patterns.md](references/patterns.md) | 无 CLI，编辑文件 |
@@ -50,25 +50,26 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 | `/ahac:help` | 显示本表 + `.harness/` 状态摘要 | 否 |
 | `/ahac:setup [目标]` | 新项目初始化：扫描项目 → 确认目标 → 创建 `.harness/`、hook、指令区块、`/ahac` 命令与能力 skill（幂等，已接入项目可重复运行；`--reminders` 开启可选提醒） | 是（底座） |
 | `/ahac:evolve` | 回顾上次以来的会话与台账，产出带证据/指标的改进候选并应用，到期验证有效/无效（无效可回滚），整理经验与待办归档，最后给出摘要 | 是（改进） |
-| `/ahac:issue <描述>` | 问题跟进，两种用法：`只建档 <描述>` 仅登记固定格式 `plans/` 待办（不修复不跑证据）；`<描述>` / `执行 <描述>` / `继续 plans/<文件>` 立即执行（建档 → 真实证据 → 修复 → 验证 → `done` 等待校验 → `checked` 固化校验证据或 `aborted` 后归档） | 是（待办/证据） |
+| `/ahac:issue <描述>` | 问题跟进，两种用法：`只建档 <描述>` 仅登记固定格式 `plans/` 待办（不修复不跑证据）；`<描述>` / `执行 <描述>` / `继续 plans/<文件>` 立即执行（建档 → 真实证据 → 修复 → 验证 → `completed` 等待校验 → `checked` 固化校验证据或 `aborted` 后归档） | 是（待办/证据） |
 | `/ahac:capabilities [--verify]` | 识别项目的构建/运行/调试/测试能力，复用已有 skill，缺才生成并实测 | 是（能力 skill） |
 | `/ahac:experience <add|lookup|hit|list|promote|demote>` | 经验库：登记、查阅（提权）、命中、按权重升为常驻规则、降级 | 是（经验/规则） |
 | `/ahac:value list` | 查看各改进与经验的价值分（benefit/cost/value/置信度/结论） | 否 |
 | `/ahac:value recheck` | 周期复检已生效改进/经验：标 stale、给回滚/降级/超预算裁剪建议 | 是（台账标 stale） |
 | `/ahac:report` | 生成只读 Markdown 迭代报告：指标基线对比、价值分表、经验净价值、harness ROI、健康检查（ahac lint） | 否（`--out` 写报告文件） |
 | `/ahac:lint` | 零 token 确定性体检：断链/格式/预算/密钥/重复/goal 冲突，输出问题与退出码（`--json`、`--strict`） | 否（只读） |
-| `/ahac:archive` | 归档 `status: checked/aborted` 的 `plans/` 待办（连同同名附件目录）到 `plans/已归档/`；`done` 留待校验不归档 | 是（移动待办） |
+| `/ahac:archive` | 归档 `status: checked/aborted` 的 `plans/` 待办（连同同名附件目录）到 `plans/已归档/`；`completed` 留待校验不归档 | 是（移动待办） |
 | `/ahac:revert <imp_id>` | 按快照回滚某项已应用改进（文件已有后续改动默认拒绝，`--force` 覆盖） | 是（恢复文件） |
 | `/ahac:uninstall [--revert-all] [--purge]` | 拆除 hook/指令区块/命令，默认保留 `.harness/` 与改进 | 是（拆除） |
 
 ## 硬规则
 
 - **只由用户主动触发**（零打扰）：只有用户输入 `/ahac:<命令>`（兼容旧 `/ahac <模式>`）或明确要求时才执行回顾、沉淀、报告、归档、能力生成等动作；日常开发会话不自动运行 ahac，不自动回顾、不自动写 observations、不自动提醒（可选提醒默认关闭）。
-- **证据不做假**：无落盘持久证据（`.harness/ledger/evidence/<id>/record.json` 或同名附件目录持久文件）不得宣称 verified / done / checked / 修复通过，临时目录里的文件不算校验证据；`verify` 结论只能由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`，不粉饰。
-- **待办先建 `plans/` 文档（固定格式）**：问题/需求先按固定模板 `templates/plans-todo.md` 建 `plans/YYYYMMDD-简述.md`：frontmatter 仅 `type`（bug|feature|chore|docs）/ `status` / `priority`（P0|P1|P2）/ `created`（真实 `YYYY-MM-DD`）四字段、不得增删字段；固定章节与顺序（背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展），不得增删/重复章节；`任务` 行必须为复选项 `- [ ]` / `- [x]`（至少一项），每条任务须写明可执行的验收条件（执行命令/验证方式与证据要求），勾选 `- [x]` 前必须有实际执行证据（证据 id 或同名附件目录文件），**「有构建脚本 / 能力清单里列出命令 / 识别到能力」不算完成**，必须真实执行成功并检测到产物；实时勾选任务、`进展` 每条顶格以 `- YYYY-MM-DD HH:MM:SS ` 带真实时间戳（至少一条）；`ahac plans check` 强制上述格式。状态生命周期 `draft` → `in_progress` → `done`（完成，留在 `plans/` 等待校验，**不直接归档**）→ `checked`（已校验通过）→ 归档，`aborted` 可随时中止归档。置 `checked` 必须固化校验证据：在「验证」章节引用已落盘证据 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；**校验证据不得放临时目录**（`tmp/`、`temp/`、`%TEMP%`、`/tmp/`、`AppData\Local\Temp` 等），否则校验失败并拒绝归档。`ahac plans archive` 仅对 `status` 为 `checked`/`aborted` 且校验通过的待办自动归档，连同同名附件目录一起移入 `plans/已归档/`；缺验证记录/证据拒绝归档。无法实测置 `needs-manual-verify`（写明未验证原因与复验步骤，不得标 done/verified/checked），该状态不归档、留在 `plans/`。待办只记录要做的事，分析/设计/报告放 `docs/`。
+- **证据不做假**：无落盘持久证据（`.harness/ledger/evidence/<id>/record.json` 或同名附件目录持久文件）不得宣称 verified / completed / checked / 修复通过，临时目录里的文件不算校验证据；`verify` 结论只能由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`，不粉饰。
+- **待办先建 `plans/` 文档（固定格式）**：问题/需求先按固定模板 `templates/plans-todo.md` 建 `plans/YYYYMMDD-简述.md`：frontmatter 仅 `type`（bug|feature|chore|docs）/ `status` / `priority`（P0|P1|P2）/ `created`（真实 `YYYY-MM-DD`）四字段、不得增删字段；`status` ∈ `draft|in_progress|completed|needs-manual-verify|checked|aborted`（旧 `done` 不再是合法状态）；固定章节与顺序（背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展），不得增删/重复章节；`任务` 必须是两列 Markdown 表格——表头固定「任务项」「验收标准」+ 分隔行 `| --- | --- |` + 至少一行数据：任务项列以 `[ ]`（未完成）或 `[✓]`（已完成，对勾 ✓；兼容旧写法 `[x]`/`[X]`/`[✔]`/`- [x]`，不再接受旧复选列表行）开头，验收标准列须写明**实际材料证明**（执行命令/操作 + 期望落盘证据：证据 id、持久文件、截图/录屏、日志、产物等），空泛词（完成/通过/有构建脚本/能力清单/识别到能力）或仅模板占位符（`（...）`）一律拒绝；勾选 `[✓]` 前必须有实际执行证据（证据 id 或同名附件目录文件），**「有构建脚本 / 能力清单里列出命令 / 识别到能力」不算完成**；构建类验收须写真实构建 `exit_code=0` 且 `--artifact` 检测到产物，部署类须写核对部署路径的新版本（版本号/哈希/时间戳）与本次产物一致并留证据，界面/文字类须写修复前后对比截图/录屏；实时勾选任务、`进展` 每条顶格以 `- YYYY-MM-DD HH:MM:SS ` 带真实时间戳（至少一条）；`ahac plans check` 强制上述格式。状态生命周期 `draft` → `in_progress` → `completed`（完成，留在 `plans/` 等待校验，**不直接归档**）→ `checked`（已校验通过）→ 归档，`aborted` 可随时中止归档。置 `checked` 必须固化校验证据：在「验证」章节引用已落盘证据 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；**校验证据不得放临时目录**（`tmp/`、`temp/`、`%TEMP%`、`/tmp/`、`AppData\Local\Temp` 等），否则校验失败并拒绝归档。`ahac plans archive` 仅对 `status` 为 `checked`/`aborted` 且校验通过的待办自动归档，连同同名附件目录一起移入 `plans/已归档/`；缺验证记录/证据拒绝归档。无法实测置 `needs-manual-verify`（写明未验证原因与复验步骤，不得标 completed/verified/checked），该状态不归档、留在 `plans/`。待办只记录要做的事，分析/设计/报告放 `docs/`。
 - **经验三级处置顺序**：① 先看高权常见经验（常驻规则与高权索引）→ ② 解决不了再按索引查阅低权经验（`ahac experience lookup <slug>`，按需读单篇详情）→ ③ 仍无解自行分析、动手解决；解决后再沉淀（新建或合并同根因经验并 `hit`）并加权，使下次权重更高。
 - **能力 skill 复用优先**：已有同类且技术栈匹配的 skill 复用，缺才生成 `.claude/skills/<kind>-<slug>/SKILL.md`（带 `<!-- ahac:generated -->` 标记）；无关的全局 skill 不复用，不编造无线索命令。
-- **跨平台需求双端实测 + 按端拆任务**：双端/跨平台需求（如 Windows + Linux）的「任务」必须按端拆成独立任务（至少一条 Windows 端任务 + 一条 Linux 端任务，同一行写两端不算拆分），两端各自在真实机器/CI 构建验证并各自留持久证据（证据 record 带 `platform`）；`capabilities --verify` 只实测当前主机，另一端变体保持 `untested`、条目为 `partial`，技能/清单列出两端命令只说明「已识别」不等于「已实测」，不得据此声称「双端支持」；本机缺另一端环境时该端任务保持 `- [ ]`、待办置 `needs-manual-verify` 并写明未验证端与复验步骤，不得标 `done`/`checked`/归档；`plans check` 会拒绝未按端拆任务或仅单端证据的跨平台 `done`/`checked` 待办。
+- **跨平台需求双端实测 + 按端拆任务**：双端/跨平台需求（如 Windows + Linux）的「任务」表格必须按端拆成独立数据行（至少一行 Windows 端任务 + 一行 Linux 端任务，同一行写两端不算拆分），两端各自在真实机器/CI 构建验证并各自留持久证据（证据 record 带 `platform`）；`capabilities --verify` 只实测当前主机，另一端变体保持 `untested`、条目为 `partial`，技能/清单列出两端命令只说明「已识别」不等于「已实测」，不得据此声称「双端支持」；本机缺另一端环境时该端任务保持 `[ ]`、待办置 `needs-manual-verify` 并写明未验证端与复验步骤，不得标 `completed`/`checked`/归档；`plans check` 会拒绝未按端拆任务或仅单端证据的跨平台 `completed`/`checked` 待办。
+- **验收标准须有实际材料证明**：`任务` 表格「验收标准」列必须写明执行命令/操作与期望落盘证据（证据 id、持久文件、截图/录屏、日志、产物等），不能只写「完成/通过」或「有构建脚本/能力清单/识别到能力」；`plans check` 按类校验：构建/编译（`构建`/`build`/`编译`/`compile`）须写真实执行 `exit_code=0` 且检测到产物（`产物`/`--artifact`/`artifact_found`）；部署/安装（`部署`/`deploy`/`安装`/`install`，不含安装依赖）须写核对部署路径的新版本（版本号/哈希/时间戳/路径与本次产物一致并留证据）；界面/文字（`界面`/`文字`/`文案`/`UI`/`显示`/`弹窗`/`按钮`/`页面`）须写修复前后对比截图/录屏；其余须含证据/日志/附件/文件/命令/版本/测试/断言等材料标记。
 - **构建类验收须真实构建成功并检测到产物**：待办涉及构建/编译（`构建`/`build`/`编译`/`compile`）时，验收须写明构建脚本或明确构建命令 + 真实构建环境 + 期望产物路径；真实执行 `ahac evidence add --cmd "<构建命令>" --tag <标签> --artifact <产物路径>`，`checked` 需证据 `exit_code=0` 且 `artifact_found=true`（跨平台需 Windows 与 Linux 两端各自满足）；仅有构建脚本、能力清单列出命令、`capabilities --verify` 记录或 exit 0 无产物都不算通过，`plans check` 会拒绝并提示。
 - **只改项目内文件**：v1 只编辑目标项目内文件（含项目 `.claude/`）；全局 `~/.claude/` 只读；不修改与目标无关的产品代码与业务逻辑。
 - **`ahac` CLI 不自动 git commit**：apply/revert 只改工作树；是否提交按目标项目规范由用户/agent 决定；未经用户明确要求不推送、不建 PR。
@@ -114,11 +115,11 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 用户：/ahac issue 只建档 构建后程序启动崩溃   （只建 plans/ 待办，不执行）
 用户：/ahac issue 构建后程序启动崩溃          （立即执行）
 
-1. 先建 plans/20261230-启动崩溃.md（按 templates/plans-todo.md 固定格式：四字段 frontmatter、固定章节/顺序、任务复选项、进展行 `- YYYY-MM-DD HH:MM:SS ...`）
+1. 先建 plans/20261230-启动崩溃.md（按 templates/plans-todo.md 固定格式：四字段 frontmatter、固定章节/顺序、`任务` 两列表格「任务项」「验收标准」（完成标记 `[✓]` 对勾 / `[ ]`）、进展行 `- YYYY-MM-DD HH:MM:SS ...`）
 2. ahac evidence add --cmd "<复现命令>" --tag before-fail   → 失败证据
 3. 定位、修复（改动仅限项目内；进展行带真实时间戳实时更新）
 4. ahac evidence add --cmd "<验证命令>" --tag after-pass    → 通过证据；构建类加 --artifact <产物路径>（跨平台两端各自执行并留证据）
-5. plans check → status: done（完成，等待校验，不归档）→ 校验通过后固化校验证据并置 status: checked（构建类需 exit_code=0 且有产物；证据落盘 .harness/ledger/evidence/ 或 plans/<同名>/，禁止临时目录）→ ahac plans archive；某端/某项无法实测置 needs-manual-verify
+5. plans check → status: completed（完成，等待校验，不归档）→ 校验通过后固化校验证据并置 status: checked（构建类需 exit_code=0 且有产物；证据落盘 .harness/ledger/evidence/ 或 plans/<同名>/，禁止临时目录）→ ahac plans archive；某端/某项无法实测置 needs-manual-verify
 6. ahac experience add --slug ... --title ... --summary ... --body ...（沉淀根因经验）
 ```
 

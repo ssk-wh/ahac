@@ -208,12 +208,17 @@ class DocsContractTests(unittest.TestCase):
         tpl = _read(AHAC_ROOT / "templates" / "plans-todo.md")
         for token in (
             "type:", "status:", "priority:", "created:",
-            "## 背景", "## 目标", "## 设计", "## 任务", "- [ ]",
+            "## 背景", "## 目标", "## 设计", "## 任务",
+            "| 任务项 | 验收标准 |", "| --- | --- |", "[ ]", "[✓]",
+            "completed",
             "## 验证", "## 当前状态 / 下一步", "## 进展",
         ):
             self.assertIn(token, tpl)
         schemas = _read(REF_DIR / "schemas.md")
-        for token in ("仅允许", "P0|P1|P2", "bug|feature|chore|docs", "复选项", "顶格"):
+        for token in (
+            "仅允许", "P0|P1|P2", "bug|feature|chore|docs", "任务项", "验收标准",
+            "顶格", "completed", "[✓]",
+        ):
             self.assertIn(token, schemas)
 
     def test_key_protocol_docs_content(self) -> None:
