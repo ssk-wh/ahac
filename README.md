@@ -70,7 +70,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
    ```
 
    生成 `.harness/`（goal/config/state/台账/经验/脚本副本/模板副本/模式库 `patterns.md`）、`plans/`、`docs/`、`.claude/commands/ahac.md`；合并追加 Stop/SessionEnd hook（改前备份 `settings.json.ahac-bak`）；在项目根 **`AGENTS.md`** 追加 `<!-- ahac:begin/end -->` 指令区块（跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 指针引用）。项目根已有 `CLAUDE.md` 时，setup 会把其中除 ahac 区块与 `@ AGENTS.md` 指针之外的原有内容原样迁移到 `AGENTS.md`（已包含则不重复），随后把 `CLAUDE.md` 内容改写为固定指针 `@ AGENTS.md`（不创建不存在的 `CLAUDE.md`；旧安装残留的 ahac 区块一并迁移）。默认不注册 SessionStart 提醒（零打扰）；需要可选 ≤1 行提醒时显式加 `--reminders`（注册 SessionStart hook 并使新配置 `reminders.enabled=true`）。幂等，已有配置非破坏合并；之后统一使用项目内自包含副本 `python .harness/scripts/ahac.py ...`。
-3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败如实标 `inferred` 并记录证据 id。识别优先级：项目脚本（根/build/scripts/tools 下 build.sh/build.bat 等）→ README 命令 → 清单推断（package.json/Makefile 等）→ CMake 兜底。
+3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败/超时如实标 `inferred` 并记录证据 id 与失败原因；跨平台脚本（如 `build_win.bat` + `build_linux.sh`）生成 `windows`/`linux` 平台变体，`--verify` **只实测当前主机**，另一端保持 `untested`、条目为 `partial` 并在清单与输出给出跨平台警告（`setup` 也会检测并提示），另一端必须在对应平台实机/CI 验证并留证据后才能把待办标 `checked`。识别优先级：项目脚本（根/build/scripts/tools 下 build.sh/build.bat 等）→ README 命令 → 清单推断（package.json/Makefile 等）→ CMake 兜底。
 4. **日常迭代（用户主动触发）**：`/ahac:evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac:issue`（两种用法：`只建档 <描述>` 仅登记固定格式 `plans/` 待办，不修复不跑证据；`<描述>` / `执行 <描述>` 立即执行建档 → 真实证据 → 修复验证 → 归档；`继续 plans/<文件>` 续做已有待办）、`/ahac:experience ...`（分层经验）、`/ahac:report`（只读迭代报告）、`/ahac:revert <imp_id>`、`/ahac:uninstall [--revert-all] [--purge]`。
 
 ## Codex 等其它 agent 使用方式
@@ -92,7 +92,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 |---|---|
 | `ahac scan [--json]` | 只读扫描项目画像（VCS/技术栈/命令线索/常驻上下文/plans/hooks 等） |
 | `ahac setup --goal <目标> [--dry-run] [--force] [--reminders]` | 幂等接入底座、hook、指令区块与 `/ahac` 命令；`--reminders` 启用可选 SessionStart 提醒（默认关闭） |
-| `ahac capabilities [--verify] [--json]` | 识别/复用/生成 build/run/debug/test 能力 skill，`--verify` 实测落证据 |
+| `ahac capabilities [--verify] [--json]` | 识别/复用/生成 build/run/debug/test 能力 skill，`--verify` 只实测当前主机并落证据（跨平台条目 `partial`，未实测端 `untested`，附跨平台警告） |
 | `ahac evidence add --cmd <命令> --tag <标签> [--json]` | 真实执行命令并把 exit_code/输出摘要/sha256 落盘为证据 |
 | `ahac plans check <文件>` / `ahac plans archive [--dry-run]` | 校验固定待办格式（固定四字段 frontmatter+枚举值、固定章节顺序、任务复选项、进展 `- YYYY-MM-DD HH:MM:SS ` 行）/验证记录/固化校验证据；归档 `checked`/`aborted` 待办（连同同名附件目录），`done` 留在 `plans/` 等待校验 |
 | `ahac experience <add\|lookup\|hit\|promote\|demote\|list>` | 分层经验维护、权重与常驻规则整理 |
@@ -155,7 +155,7 @@ AGENTS.md          # ahac 指令区块（跨 agent；已有 CLAUDE.md 的原有�
 
 - **多 agent 支持（AGENTS.md + 自包含 CLI）**：指令区块写入项目根 `AGENTS.md`（Codex 等直接读取；Claude Code 可原生读取或经 `CLAUDE.md` 中 `@ AGENTS.md` 引用）。Claude Code 完整支持（插件命令 `/ahac:<命令>`、Stop/SessionEnd 自动 hook 观测、`.claude/settings.json` 与 `.claude/commands/`）；Codex 等其它 agent 通过 `AGENTS.md` 指令 + `python .harness/scripts/ahac.py <命令>` 使用同一套协议，无自动 hook 观测（不承诺 Codex hook），需用户指示或手动落证据。
 - **用户主动触发**：只有用户输入 `/ahac:<命令>`（兼容旧 `/ahac <模式>`）或明确要求时才执行回顾、沉淀、报告、归档、能力生成；日常会话不自动运行、不打扰。
-- **证据不做假**：无落盘持久证据（临时目录不算）不得宣称 verified/done/checked/修复通过；`verify` 结论只由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`。
+- **证据不做假**：无落盘持久证据（临时目录不算）不得宣称 verified/done/checked/修复通过；`verify` 结论只由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`。**跨平台需求（双端/跨平台）必须两端各自实测并各自留持久证据（证据 record 带 `platform`）**：`capabilities --verify` 只测当前主机，另一端未实测时待办应为 `needs-manual-verify`（写明未验证端与复验步骤），不得标 `checked`/归档；清单里列出两端命令只说明已识别，不等于已实测。
 - **待办放 `plans/`（固定格式）**：按固定模板 `templates/plans-todo.md`：frontmatter 仅 `type`（bug|feature|chore|docs）/ `status` / `priority`（P0|P1|P2）/ `created`（真实日期）四字段（缺字段、未知字段、非法枚举值均报错）；章节固定顺序（背景/目标/设计/任务/验证/当前状态 / 下一步/进展）；任务行须为复选项 `- [ ]`/`- [x]`（至少一项）；进展每条顶格以 `- YYYY-MM-DD HH:MM:SS ` 开头（至少一条）；生命周期 `draft` → `in_progress` → `done`（等待校验，不归档）→ `checked`（已校验通过，需固化校验证据到持久位置，禁止临时目录）→ 归档；`checked`/`aborted` 由 `ahac plans archive` 归档；无法实测置 `needs-manual-verify`（不归档）。
 - **只改项目内文件**：全局 `~/.claude` 只读（安装脚本仅写目标 skill 目录）；不修改与目标无关的产品代码与业务逻辑；未经用户明确要求不 commit/push。
 - **不写密钥/凭据**：台账、经验、规则、证据与文档中不得写入密码、令牌或凭据；观测 hook 只记录聚合计数与脱敏指纹。

@@ -524,6 +524,7 @@ def run_setup(
         "config_changed": False,
         "state_migrated": False,
         "migrated_from_claude_md": False,
+        "cross_platform_note": "",
         "notes": [],
         "error": "",
     }
@@ -587,6 +588,7 @@ def run_setup(
     planned_written = [rel for rel, _kind, _payload in plan] + [AGENTS_MD]
     if claude_needs_pointer:
         planned_written.append(CLAUDE_MD)
+    result["cross_platform_note"] = _cross_platform_note(root_path)
 
     if dry_run:
         config_changed, note = _sync_existing_config(
@@ -935,6 +937,24 @@ def _resolve_goal_text(value: Optional[str]) -> Optional[str]:
     return value
 
 
+def _cross_platform_note(root_path: Path) -> str:
+    """检测跨平台脚本对并生成提示（capabilities --verify 只实测当前主机）。"""
+    try:
+        from . import capabilities as capabilities_mod  # 延迟导入避免模块加载顺序耦合
+    except Exception:
+        return ""
+    try:
+        found = capabilities_mod.detect_cross_platform_scripts(root_path)
+    except Exception:
+        return ""
+    if not found:
+        return ""
+    return (
+        "检测到跨平台脚本（{}）：capabilities --verify 只实测当前主机；"
+        "另一端需在对应平台实机/CI 验证并留证据，未实测请勿将待办标 checked"
+    ).format("；".join(found))
+
+
 def _format_setup_summary(result: Dict[str, Any]) -> str:
     if not result.get("settings_ok"):
         return "ahac setup 已中止：{}\n未写入任何文件。".format(result.get("error") or "settings.json 解析失败")
@@ -967,6 +987,8 @@ def _format_setup_summary(result: Dict[str, Any]) -> str:
                 "true" if result.get("reminders") else "false"
             )
         )
+    if result.get("cross_platform_note"):
+        lines.append("跨平台提示: {}".format(result["cross_platform_note"]))
     for note in result.get("notes") or []:
         lines.append("说明: {}".format(note))
     if result.get("migrated_from_claude_md") and not result.get("dry_run"):

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +104,10 @@ class EvidenceTest(unittest.TestCase):
             self.assertRegex(rec_ok["id"], ID_RE)
             self.assertTrue(rec_ok["id"].endswith("-ok"))
             self.assertTrue(rec_ok["ts"])
+            # 证据带归一化平台与原始 sys.platform
+            self.assertEqual(rec_ok["platform"], evidence.current_platform())
+            self.assertIn(rec_ok["platform"], ("windows", "linux", "macos"))
+            self.assertEqual(rec_ok["platform_raw"], sys.platform)
 
             rec_path = root / EVIDENCE_REL / rec_ok["id"] / "record.json"
             self.assertTrue(rec_path.is_file(), "证据 record.json 未落盘")
@@ -146,6 +151,21 @@ class EvidenceTest(unittest.TestCase):
             self.assertIsNone(rec["exit_code"])
             self.assertIn("timeout", rec.get("error", ""))
             self.assertTrue((root / EVIDENCE_REL / rec["id"] / "record.json").is_file())
+
+    def test_evidence_real_timeout_kills_and_records_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            cmd = py_cmd("import time; time.sleep(5)")
+            started = time.monotonic()
+            rec = evidence.add_evidence(root, cmd, "real-timeout", timeout=1)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 4.0, "超时应杀进程树并快速返回")
+            self.assertIsNone(rec["exit_code"])
+            self.assertIn("timeout", rec.get("error", ""))
+            self.assertEqual(rec["platform"], evidence.current_platform())
+            self.assertTrue(
+                (root / EVIDENCE_REL / rec["id"] / "record.json").is_file()
+            )
 
     def test_evidence_exec_error_records_no_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -550,6 +570,143 @@ class PlansCheckTest(unittest.TestCase):
             )
             ok_path = make_plan(root, stem, ok_doc)
             self.assertEqual(plans_cmd.check(root, ok_path), [])
+
+    def _write_platform_record(self, root: Path, evidence_id: str, platform: str) -> None:
+        write_text(
+            root / EVIDENCE_REL / evidence_id / "record.json",
+            json.dumps(
+                {
+                    "id": evidence_id,
+                    "ts": "2026-12-30T12:00:00+08:00",
+                    "cmd": "build",
+                    "cwd": str(root.resolve()),
+                    "platform": platform,
+                    "exit_code": 0,
+                    "stdout_head": "ok",
+                    "stderr_head": "",
+                    "stdout_sha256": "0" * 64,
+                    "stderr_sha256": "0" * 64,
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    def test_cross_platform_requirement_detection(self):
+        self.assertEqual(
+            plans_cmd._cross_platform_requirement("双端构建验证"),
+            ["windows", "linux"],
+        )
+        self.assertEqual(
+            plans_cmd._cross_platform_requirement("支持 Windows 与 Linux 构建"),
+            ["windows", "linux"],
+        )
+        self.assertEqual(
+            plans_cmd._cross_platform_requirement("跨平台需求，需覆盖 macOS 实机"),
+            ["two-distinct"],
+        )
+        self.assertIsNone(plans_cmd._cross_platform_requirement("单平台普通待办"))
+        self.assertEqual(plans_cmd._evidence_record_platform({}), "")
+        self.assertEqual(plans_cmd._evidence_record_platform({"platform": "any"}), "")
+
+    def test_checked_cross_platform_requires_windows_and_linux_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            host = evidence.current_platform()
+            other = "linux" if host == "windows" else "windows"
+            # 当前主机证据（真实落盘）
+            rec_host = evidence.add_evidence(root, py_cmd("print('ok')"), "cross-host")
+            self.assertEqual(rec_host["platform"], host)
+            win_id = (
+                rec_host["id"]
+                if host == "windows"
+                else "20261230120001-cross-win"
+            )
+            linux_id = (
+                rec_host["id"]
+                if host == "linux"
+                else "20261230120002-cross-linux"
+            )
+            if host != "windows":
+                self._write_platform_record(root, win_id, "windows")
+            if host != "linux":
+                self._write_platform_record(root, linux_id, "linux")
+
+            stem_one = "20261230-cross-only-host"
+            doc_one = make_doc(
+                type_="feature",
+                status="checked",
+                title="双端构建能力验证",
+                background="Windows 与 Linux 双端都需要构建",
+                verify="当前主机实测，证据 id: {}".format(rec_host["id"]),
+            )
+            path_one = make_plan(root, stem_one, doc_one)
+            problems = plans_cmd.check(root, path_one)
+            joined = "\n".join(problems)
+            self.assertIn("跨平台待办 checked 需要 Windows 与 Linux 各自持久证据", joined)
+            self.assertIn("已发现平台：{}".format(host), joined)
+            # archive 拒绝归档
+            archived = plans_cmd.archive(root, dry_run=True)
+            refused_paths = [item["path"] for item in archived["refused"]]
+            self.assertIn("plans/{}.md".format(stem_one), refused_paths)
+            self.assertNotIn(
+                "plans/{}.md".format(stem_one),
+                [item["src"] for item in archived["archived"]],
+            )
+
+            # 双端证据齐备后通过
+            stem_two = "20261230-cross-both"
+            doc_two = make_doc(
+                type_="feature",
+                status="checked",
+                title="双端构建能力验证",
+                background="Windows 与 Linux 双端都需要构建",
+                verify="Windows 证据 id: {}；Linux 证据 id: {}".format(
+                    win_id, linux_id
+                ),
+            )
+            path_two = make_plan(root, stem_two, doc_two)
+            self.assertEqual(plans_cmd.check(root, path_two), [])
+            result = plans_cmd.archive(root, dry_run=True)
+            self.assertNotIn(
+                "plans/{}.md".format(stem_two),
+                [item["path"] for item in result["refused"]],
+            )
+            self.assertIn(
+                "plans/{}.md".format(stem_two),
+                [item["src"] for item in result["archived"]],
+            )
+
+            # 旧证据记录（无 platform 字段）视为未知，不能替代另一端
+            legacy_id = "20261230120003-legacy"
+            write_text(
+                root / EVIDENCE_REL / legacy_id / "record.json",
+                json.dumps({"id": legacy_id, "exit_code": 0, "cmd": "x"}),
+            )
+            stem_three = "20261230-cross-legacy"
+            doc_three = make_doc(
+                type_="feature",
+                status="checked",
+                title="跨平台构建",
+                verify="证据 id: {} 与 {}".format(rec_host["id"], legacy_id),
+            )
+            path_three = make_plan(root, stem_three, doc_three)
+            problems_three = plans_cmd.check(root, path_three)
+            self.assertTrue(
+                any("跨平台待办 checked" in p for p in problems_three),
+                problems_three,
+            )
+
+            # 非跨平台待办不受影响（仅当前主机证据即可）
+            stem_plain = "20261230-plain-checked"
+            doc_plain = make_doc(
+                type_="feature",
+                status="checked",
+                title="普通单端需求",
+                verify="证据 id: {}".format(rec_host["id"]),
+            )
+            path_plain = make_plan(root, stem_plain, doc_plain)
+            self.assertEqual(plans_cmd.check(root, path_plain), [])
+            self.assertNotEqual(other, host)
 
     def test_checked_refuses_temp_evidence_path(self):
         with tempfile.TemporaryDirectory() as tmp:

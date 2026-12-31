@@ -5,7 +5,10 @@ stdout/stderr 截断摘要（≤2000 字符）与全量 sha256 写入
 ``.harness/ledger/evidence/<id>/record.json``，返回记录字典。
 
 - 证据 id 形如 ``<YYYYMMDDHHMMSS>-<safe_tag>``，同名冲突追加 ``-2``、``-3``；
+- 记录带 ``platform``（归一化平台：windows/linux/macos/其它原值）与 ``platform_raw``（``sys.platform``），
+  用于跨平台需求校验（需各端各自留证据）；
 - 绝不伪造 exit code：超时/异常时 ``exit_code`` 为 ``None``，并在可选 ``error`` 字段说明原因；
+- 默认执行器 ``run_process`` 关闭 stdin（``DEVNULL``）防止交互式命令（如 gdb）挂起，超时杀整棵进程树；
 - CLI：``ahac evidence add --cmd <str> --tag <str> [--json]``。
 """
 
@@ -15,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from datetime import datetime
@@ -51,21 +55,103 @@ def _unique_id(evidence_root: Path, base_id: str) -> str:
     return evidence_id
 
 
+def normalize_platform(raw: Optional[str] = None) -> str:
+    """把 ``sys.platform`` 归一化为 windows / linux / macos；其它原样返回。"""
+    value = (sys.platform if raw is None else str(raw)).strip().lower()
+    if value.startswith(("win", "cygwin", "msys")):
+        return "windows"
+    if value.startswith("linux"):
+        return "linux"
+    if value.startswith(("darwin", "macos", "osx")):
+        return "macos"
+    return value
+
+
+def current_platform() -> str:
+    return normalize_platform()
+
+
+def _child_env(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    merged = os.environ.copy() if env is None else dict(env)
+    merged["PYTHONIOENCODING"] = "utf-8"
+    merged["PYTHONUTF8"] = "1"
+    return merged
+
+
+def _kill_process_tree(proc: Any) -> None:
+    """杀掉整棵进程树：POSIX 杀进程组，Windows 用 taskkill /T 后兜底 kill。"""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def run_process(
+    cmd: str,
+    cwd: Any,
+    timeout: int,
+    env: Optional[Dict[str, str]] = None,
+) -> "subprocess.CompletedProcess":
+    """健壮执行命令：stdin=DEVNULL、超时杀进程树、统一返回 CompletedProcess。
+
+    超时抛出 ``subprocess.TimeoutExpired``（带已捕获的部分 stdout/stderr），由调用方记录
+    ``exit_code=None`` + ``error='timeout after Ns'``；绝不等待交互式输入（如 gdb）。
+    """
+    kwargs: Dict[str, Any] = {
+        "shell": True,
+        "cwd": str(cwd),
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "env": _child_env(env),
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **kwargs)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired as exc:
+        _kill_process_tree(proc)
+        out: Any = None
+        err: Any = None
+        try:
+            out, err = proc.communicate(timeout=5)
+        except Exception:
+            out, err = None, None
+        partial_out = out if out else getattr(exc, "output", "")
+        partial_err = err if err else getattr(exc, "stderr", "")
+        raise subprocess.TimeoutExpired(
+            cmd, timeout, output=_as_text(partial_out), stderr=_as_text(partial_err)
+        )
+
+
 def _default_run(cmd: str, cwd: str, timeout: int) -> Any:
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-    return subprocess.run(
-        cmd,
-        shell=True,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        env=env,
-    )
+    return run_process(cmd, cwd, timeout)
 
 
 def _run_command(
@@ -122,6 +208,8 @@ def add_evidence(
         "ts": now.isoformat(timespec="seconds"),
         "cmd": str(cmd),
         "cwd": cwd,
+        "platform": current_platform(),
+        "platform_raw": sys.platform,
         "exit_code": exit_code,
         "stdout_head": stdout[:HEAD_CHARS],
         "stderr_head": stderr[:HEAD_CHARS],
@@ -146,6 +234,10 @@ def format_record(record: Dict[str, Any], root: Path) -> str:
         "exit_code: {}".format(record.get("exit_code")),
         "命令: {}".format(record.get("cmd")),
         "工作目录: {}".format(record.get("cwd")),
+        "平台: {}{}".format(
+            record.get("platform", "unknown"),
+            " ({})".format(record["platform_raw"]) if record.get("platform_raw") else "",
+        ),
         "记录文件: {}".format(evidence_path),
     ]
     if record.get("error"):

@@ -19,8 +19,9 @@
   - `debug`/调试 → debug
   - 同一主干命中多类时按 test > debug > build > run 归类（如 `run_tests.sh` → test）；`greatest.py`、`rebuild.sh`、`template.sh` 这类子串不算命中。
 - 候选顺序：根文件 → `build/` → `build_*` → `scripts/` → `tools/`；同目录内先浅层、再按当前平台偏好的后缀（Windows：bat/cmd/ps1/py/sh；Linux：sh/py/bat/cmd/ps1）、再按路径排序。每类取首个命中。
-- 命令生成（cwd=项目根、`shell=True` 可执行）：`.sh` → `bash <relpath>`；`.py` → `python <relpath>`；`.ps1` → `powershell -ExecutionPolicy Bypass -File <relpath>`；`.bat`/`.cmd` → `<relpath>`（Windows 下嵌套路径用反斜杠，因 cmd 不把 `/` 当路径分隔符；根目录 `build.bat` 直接裸写）。
+- 命令生成（cwd=项目根、`shell=True` 可执行）：`.sh` → `bash <relpath>`；`.py` → `python <relpath>`；`.ps1` → `powershell -ExecutionPolicy Bypass -File <relpath>`；`.bat`/`.cmd` → **`.\` 前缀 + 反斜杠嵌套路径**（如根 `build_win.bat` → `.\build_win.bat`，嵌套 `build/build.bat` → `.\build\build.bat`，保证 Windows 在 `NoDefaultCurrentDirectoryInExePath=1` 下也能找到当前目录脚本）。
 - 来源 `project script <relpath>`，置信度 `high`。
+- **平台标记与变体**：按文件名主干 token 识别平台——`win|windows|win32|msvc|vs` → `windows`；`linux|ubuntu|uos|kylin` → `linux`；`mac|macos|osx|darwin` → `macos`；无标记 → `any`。同一能力类型存在多个平台标记脚本（如 `build_win.bat` + `build_linux.sh`）时，候选带 `platforms` 变体列表（每个变体 `{platform, command, source, confidence, status, evidence, notes}`，初始 `status: untested`），顶层 `command` 取当前主机变体（或首个），`source` 列出全部脚本；单平台标记脚本的 `platforms` 仅含该平台；平台无关脚本为单一 `any` 变体。顶部命令仍然只是"已识别"，不代表各端已实测。
 
 ### 1.2 README 命令（次高优先）
 
@@ -39,7 +40,7 @@
 - **Node**：`package.json` 的 `scripts`（`build`/`compile` → build；`start`/`run`/`dev`/`serve` → run；`debug` 或与 run 不同的 `dev` → debug；`test` → test）。
 - **Makefile**：目标 `build`/`compile`、`run`/`start`/`dev`/`serve`、`debug`、`test`。
 - **Python**：`pyproject.toml`/`setup.py` 等为清单信号；`pyproject.toml` → `python -m build`，`setup.py` → `python setup.py build`；pytest 线索（清单或 `conftest.py`，否则发现 `test_*.py`/`*_test.py`）→ `python -m pytest`；入口 `main.py`/`app.py` → `python main.py` + `python -m pdb main.py`，或 `<pkg>/__main__.py` → `python -m <pkg>`（仅 run）。
-- **CMake**（兜底：仅在项目脚本/README 未给出对应类型时生效）：`CMakePresets.json` 的 buildPresets/configurePresets 优先，否则 `cmake -S . -B build && cmake --build build`；仅当 `enable_testing`/`add_test`/`include(CTest)` 强线索才给 `ctest --test-dir <build_dir>`；`add_executable` 给 `gdb <build_dir>/<target>`（low）。
+- **CMake**（兜底：仅在项目脚本/README 未给出对应类型时生效）：`CMakePresets.json` 的 buildPresets/configurePresets 优先，否则 `cmake -S . -B build && cmake --build build`；仅当 `enable_testing`/`add_test`/`include(CTest)` 强线索才给 `ctest --test-dir <build_dir>`；`add_executable` 给 `gdb <build_dir>/<target>`（low）**仅 POSIX 主机**（Windows/VS2019 无 gdb，不生成该 debug 候选）。
 - **Rust**：`Cargo.toml` → `cargo build` / `cargo test`；有 `src/main.rs`、`[[bin]]` 或 `src/bin/` → `cargo run`。
 - **Go**：`go.mod` → `go build ./...` / `go test ./...`；根目录有 `package main` → `go run .`。
 - **.NET**：`*.csproj`/`*.sln` → `dotnet build`；`OutputType Exe|WinExe` → `dotnet run`；测试线索 → `dotnet test`。
@@ -72,12 +73,16 @@ python .harness/scripts/ahac.py capabilities [--verify] [--json]
 ```
 
 - 不传 `--verify`：只重建/更新 `.harness/capability-manifest.json` 与生成 skill；若候选命令未变且旧条目已有 verified 状态，保留其 `verified`/`evidence`/`verified_at`/`notes`。
-- `--verify`：对 manifest 中每个有命令的条目真实执行（cwd=项目根、shell、超时 60s），结果落证据 `.harness/ledger/evidence/<id>/record.json`：
-  - exit 0 → `verified: verified`，附证据 id，`notes: 实测通过`；
-  - 失败/异常/超时 → `verified: inferred`，记录失败原因（exit code / 异常 / 首行输出），附失败证据 id；
+- `--verify`：对 manifest 中**当前主机**（或 `any`）的变体命令真实执行（cwd=项目根、shell、超时 60s），结果落证据 `.harness/ledger/evidence/<id>/record.json`（记录带 `platform`/`platform_raw`）：
+  - **执行健壮性**：stdin 固定为 `DEVNULL`（交互式命令如 gdb 不会挂起等待输入）；超时杀整棵进程树（POSIX 杀进程组、Windows `taskkill /F /T` 后兜底 kill），记录 `exit_code: null` 与 `error: "timeout after Ns"`；
+  - exit 0 → 该变体 `verified: verified`，附证据 id，`notes: 实测通过`；
+  - 失败/异常/超时 → 该变体 `inferred`，`notes` 明确保留失败原因（`异常: timeout/exception`、`exit=<code>`、stderr/stdout 首行），附失败证据 id，原因不会被吞掉；
   - 无命令 → `verified: unknown`。
-  - 生成的 skill 会同步更新「来源与状态 / 证据」行。
-- `capability-manifest.json` 形状：`{"v":1,"skills":[{kind,name,path,status,command,verified,evidence,source,verified_at,notes}]}`；`status` ∈ `reused|generated`，`verified` ∈ `verified|inferred|unknown`。
-- 默认中文表格输出：类型 | 名称 | 状态 | 验证 | 证据 | 命令；`--json` 输出完整 manifest。
+  - **跨平台变体**：只执行 `platform` 为 `any` 或当前主机的变体；其它平台变体保持 `status: untested`、`evidence: null`、`notes: 需在 <platform> 实机/CI 实测`，绝不标 verified。
+  - 条目汇总：全部变体实测通过 → `verified: verified`；当前主机已通过但另有平台未实测 → `verified: partial`，`notes` 写明 `当前主机 <host> 已实测；<other> 端未实测，需在对应平台/CI 构建并各自留证据`；当前主机失败/超时 → `inferred` 并在 `notes` 保留失败原因（同时注明未实测端）。
+  - 生成的 skill 会同步更新「来源与状态 / 证据」行（`partial` 时状态行写明未实测端）。
+- `capability-manifest.json` 形状：`{"v":1,"skills":[{kind,name,path,status,command,verified,evidence,source,verified_at,notes,platforms:[{platform,command,source,confidence,status,evidence,notes}]}]}`；`status` ∈ `reused|generated`，`verified` ∈ `verified|inferred|unknown|partial`。旧 manifest 条目无 `platforms` 时按单一 `any` 变体兼容处理。
+- 默认中文表格输出：类型 | 名称 | 状态 | 验证 | 证据 | 平台 | 命令；平台列形如 `platforms: windows=verified(<证据id>), linux=untested(需实机/CI)`。任一能力类型含 ≥2 个平台变体或条目为 `partial` 时，输出末尾必须带警告：`跨平台：仅实测当前主机，另一端必须在对应平台实机/CI 验证并留证据；未实测端不得把待办标 checked`；`--json` 输出完整 manifest。
+- `setup` 检测到跨平台脚本对时在结果 `cross_platform_note` 与 CLI 摘要输出提示：`检测到跨平台脚本（build: windows=build_win.bat, linux=build_linux.sh）：capabilities --verify 只实测当前主机；另一端需在对应平台实机/CI 验证并留证据，未实测请勿将待办标 checked`。
 
-**不做假**：`verified` 只能来自真实执行 exit 0 的证据；未实测一律 `inferred`（或 reused 的 `unknown`）并显式注明。后续真实成功使用/issue 验证通过可升级为 `verified`（协议层手工引用证据，或重跑 `--verify`）。
+**不做假**：`verified` 只能来自真实执行 exit 0 的证据；未实测一律 `inferred`（或 reused 的 `unknown`）并显式注明。**跨平台需求必须两端各自实测**：清单/技能里列出两端命令只说明「已识别」，不等于「已实测」；当前主机 `--verify` 只证明当前主机，另一端必须在对应平台实机/CI 构建并各自留持久证据（证据 record 带 `platform`），未实测端不得把待办标 `checked`。后续真实成功使用/issue 验证通过可升级为 `verified`（协议层手工引用证据，或重跑 `--verify`）。

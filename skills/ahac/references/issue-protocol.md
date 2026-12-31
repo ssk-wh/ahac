@@ -91,7 +91,7 @@ python .harness/scripts/ahac.py evidence add --cmd "<复现/验证命令>" --tag
 python .harness/scripts/ahac.py evidence add --cmd "<修复后验证命令>" --tag after-pass [--json]
 ```
 
-- 证据 id 形如 `<YYYYMMDDHHMMSS>-<safe_tag>`，落在 `.harness/ledger/evidence/<id>/record.json`：含 `cmd`、`cwd`、`exit_code`、`stdout_head`/`stderr_head`（≤2000 字符）、全量 `stdout_sha256`/`stderr_sha256`、`ts`，超时/异常时 `exit_code` 为 null 并写 `error`。
+- 证据 id 形如 `<YYYYMMDDHHMMSS>-<safe_tag>`，落在 `.harness/ledger/evidence/<id>/record.json`：含 `cmd`、`cwd`、`platform`（归一化 windows/linux/macos）、`platform_raw`、`exit_code`、`stdout_head`/`stderr_head`（≤2000 字符）、全量 `stdout_sha256`/`stderr_sha256`、`ts`，超时/异常时 `exit_code` 为 null 并写 `error`（如 `timeout after 60s`）。执行器关闭 stdin（防交互命令挂起）并在超时后杀整个进程树。
 - 证据由命令真实执行产生；不得手写「已验证」或伪造 exit code / 输出摘要。
 - 需要人工查看的截图/录屏/日志放与待办同名目录 `plans/<待办文件名去 .md>/`（如 `plans/20261230-启动崩溃/01-报错截图.png`），在待办中用相对路径引用。
 
@@ -112,6 +112,13 @@ python .harness/scripts/ahac.py evidence add --cmd "<修复后验证命令>" --t
 **校验证据不得放临时目录**：`验证` 章节引用 `tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`C:\Users\...\AppData\Local\Temp\...` 等临时路径的，`plans check` 直接报错「校验证据不得位于临时目录」并拒绝归档；临时目录里的文件随时会被清理，不能作为已校验通过的凭证。仅文字「已验证」、用户验证表格而无持久产物，或证据只在临时目录，均不得置 `checked`。
 
 无法实测（缺环境/硬件/需人工确认）：`status` 置 `needs-manual-verify`（设计 §5.9），并在 `验证` / `当前状态 / 下一步` 写明未验证原因与复验步骤；**不得**标 `verified`、`done` 或 `checked`，`plans archive` 也不会归档该状态（留在 `plans/` 顶层待人工复验）；严禁无证据写「已验证」。
+
+### 4.1 跨平台需求验收（双端 / 跨平台）
+
+- 标题、`背景`、`目标` 或 `验证` 命中跨平台需求（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，**两端必须各自在真实机器/CI 上构建/验证并各自留下持久证据**：每端用 `ahac evidence add` 执行真实命令，证据 record 自带 `platform`（Windows 端 `windows`、Linux 端 `linux`），`验证` 章节引用两端证据 id。
+- **本机缺另一端环境时**：待办状态必须是 `needs-manual-verify`，在 `验证` / `当前状态 / 下一步` 写明未验证端（如 `Linux 端未实测`）与具体复验步骤（在目标平台/CI 执行什么命令、把证据 id 回填到验证章节）；**不得**标 `checked` 或归档，`plans check` / `plans archive` 也会拒绝。
+- **技能/能力清单里列出两端命令只说明「已识别」，不等于「已实测」**：`capabilities --verify` 只实测当前主机（另一端变体保持 `untested`、条目为 `partial`），不能据此把双端构建标 `checked` 或声称「双端构建支持」。未实测端必须在对应平台实机/CI 重跑 `--verify` 或 `evidence add` 并留证据。
+- 强制校验：跨平台待办 `status: checked` 时，`ahac plans check` 要求 `验证` 章节引用的已落盘证据记录至少含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能替代另一端。
 
 ## 5. 置状态并自动归档
 

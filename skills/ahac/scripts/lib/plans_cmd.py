@@ -77,6 +77,12 @@ PASS_RE = re.compile(r"(?<![不未])通过")
 TEMP_PATH_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])(?:tmp|temp)[\\/]|%temp%|%tmp%"
 )
+# 跨平台需求识别：关键词或同时提及 Windows/Linux（及 macOS）
+CROSS_PLATFORM_KEYWORD_RE = re.compile(r"双端|跨平台|多端|双平台")
+WINDOWS_MENTION_RE = re.compile(r"(?i)(?<![a-z0-9])(?:windows|win32|win)(?![a-z0-9])")
+LINUX_MENTION_RE = re.compile(r"(?i)(?<![a-z0-9])(?:linux|ubuntu|uos|kylin)(?![a-z0-9])")
+MACOS_MENTION_RE = re.compile(r"(?i)(?<![a-z0-9])(?:macos|osx|darwin|mac)(?![a-z0-9])")
+CROSS_PLATFORM_PLATFORMS = ("windows", "linux", "macos")
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +400,99 @@ def _check_progress(progress_body: str) -> List[str]:
     return problems
 
 
+def _body_title(body_lines: List[str]) -> str:
+    """取 H1 标题文本（忽略围栏代码块）。"""
+    in_fence = False
+    for line in body_lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if H1_RE.match(stripped):
+            return re.sub(r"^#\s+", "", stripped)
+    return ""
+
+
+def _cross_platform_requirement(text: str) -> Optional[List[str]]:
+    """从待办文本判定跨平台需求。
+
+    返回需要的平台列表：``["windows", "linux"]``（默认要求双端）或
+    ``["two-distinct"]``（文本明确只提 macOS 时要求任意两个不同平台）；非跨平台返回 None。
+    """
+    if not text:
+        return None
+    keyword = bool(CROSS_PLATFORM_KEYWORD_RE.search(text))
+    has_win = bool(WINDOWS_MENTION_RE.search(text))
+    has_linux = bool(LINUX_MENTION_RE.search(text))
+    has_mac = bool(MACOS_MENTION_RE.search(text))
+    pair = (has_win and has_linux) or (has_mac and (has_win or has_linux))
+    if not (keyword or pair):
+        return None
+    if has_mac and not has_win and not has_linux:
+        return ["two-distinct"]
+    return ["windows", "linux"]
+
+
+def _referenced_evidence_records(root: Path, verify_body: str) -> List[Dict[str, Any]]:
+    """提取验证章节引用的已落盘证据 record.json（同 ``_has_evidence_record`` 的引用方式）。"""
+    evidence_root = root / EVIDENCE_REL
+    paths: List[Path] = []
+    seen = set()
+
+    def _add(path: Path) -> None:
+        key = str(path)
+        if key in seen:
+            return
+        try:
+            if path.is_file():
+                seen.add(key)
+                paths.append(path)
+        except OSError:
+            return
+
+    for match in EVIDENCE_ID_RE.finditer(verify_body):
+        _add(evidence_root / match.group(0) / "record.json")
+    if evidence_root.is_dir():
+        try:
+            for entry in evidence_root.iterdir():
+                if (
+                    entry.is_dir()
+                    and (entry / "record.json").is_file()
+                    and entry.name
+                    and re.search(
+                        r"(?<![A-Za-z0-9_])"
+                        + re.escape(entry.name)
+                        + r"(?![A-Za-z0-9_])",
+                        verify_body,
+                    )
+                ):
+                    _add(entry / "record.json")
+        except OSError:
+            pass
+    for match in EVIDENCE_PATH_RE.finditer(verify_body):
+        _add(evidence_root / match.group(1) / "record.json")
+
+    records: List[Dict[str, Any]] = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            records.append(data)
+    return records
+
+
+def _evidence_record_platform(record: Dict[str, Any]) -> str:
+    """读取证据记录的归一化平台；缺失/any 视为未知（旧记录 legacy）。"""
+    value = str(record.get("platform") or "").strip().lower()
+    if value and value not in ("any", "unknown"):
+        return value
+    return ""
+
+
 def _has_evidence_record(root: Path, verify_body: str) -> bool:
     """验证章节是否引用了已落盘的真实证据（.harness/ledger/evidence/<id>/record.json 存在）。"""
     evidence_root = root / EVIDENCE_REL
@@ -506,6 +605,39 @@ def check(root: Any, path: Any) -> List[str]:
                     "缺少固化校验证据（checked 待办需在「验证」章节引用已落盘证据 id "
                     "或同名附件目录 plans/<同名>/ 中的持久文件；仅文字声明或临时目录不算）"
                 )
+            # 跨平台需求：checked 需 Windows 与 Linux（或两个不同平台）各自持久证据
+            cross_text = "\n".join(
+                [
+                    _body_title(body_lines),
+                    bodies.get("背景", ""),
+                    bodies.get("目标", ""),
+                    verify_body,
+                ]
+            )
+            required = _cross_platform_requirement(cross_text)
+            if required:
+                records = _referenced_evidence_records(root_path, verify_body)
+                platforms: List[str] = []
+                for record in records:
+                    plat = _evidence_record_platform(record)
+                    if plat and plat not in platforms:
+                        platforms.append(plat)
+                found_text = "、".join(platforms) or "无"
+                if required == ["two-distinct"]:
+                    if len(platforms) < 2:
+                        problems.append(
+                            "跨平台待办 checked 需要至少两个不同平台的持久证据（已发现平台：{}）".format(
+                                found_text
+                            )
+                        )
+                else:
+                    missing = [p for p in required if p not in platforms]
+                    if missing:
+                        problems.append(
+                            "跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：{}）".format(
+                                found_text
+                            )
+                        )
         if (
             doc_type == "bug"
             and status in ("done", "checked")

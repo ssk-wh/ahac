@@ -6,8 +6,10 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -162,7 +164,8 @@ class DetectCapabilitiesTest(unittest.TestCase):
                 "enable_testing()\n"
                 "add_executable(demo main.cpp)\n",
             )
-            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            with mock.patch.object(capabilities, "_is_windows", return_value=False):
+                kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
             self.assertEqual(kinds["test"]["command"], "ctest --test-dir build")
             self.assertEqual(kinds["test"]["confidence"], "high")
             self.assertEqual(kinds["debug"]["confidence"], "low")
@@ -344,7 +347,7 @@ class DetectCapabilitiesTest(unittest.TestCase):
             root_bat = make_project(base / "bat-root")
             write_text(root_bat / "build.bat", "@echo off\r\necho ok\r\n")
             kinds_bat = {c["kind"]: c for c in capabilities.detect_capabilities(root_bat, None)}
-            self.assertEqual(kinds_bat["build"]["command"], "build.bat")
+            self.assertEqual(kinds_bat["build"]["command"], ".\\build.bat")
             self.assertEqual(kinds_bat["build"]["source"], "project script build.bat")
 
             root_mix = make_project(base / "mix")
@@ -369,8 +372,7 @@ class DetectCapabilitiesTest(unittest.TestCase):
             kinds_nested = {
                 c["kind"]: c for c in capabilities.detect_capabilities(root_nested, None)
             }
-            expected_bat = "build\\build.bat" if os.name == "nt" else "build/build.bat"
-            self.assertEqual(kinds_nested["build"]["command"], expected_bat)
+            self.assertEqual(kinds_nested["build"]["command"], ".\\build\\build.bat")
             self.assertEqual(
                 kinds_nested["build"]["source"], "project script build/build.bat"
             )
@@ -384,6 +386,89 @@ class DetectCapabilitiesTest(unittest.TestCase):
             }
             self.assertEqual(kinds_variant["build"]["source"], "project script build_linux/build.sh")
             self.assertEqual(kinds_variant["build"]["confidence"], "high")
+
+    def test_cross_platform_scripts_produce_platform_variants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = make_project(base / "cross")
+            write_text(root / "build_win.bat", "@echo off\r\necho win ok\r\n")
+            write_text(root / "build_linux.sh", "#!/bin/sh\necho linux ok\n")
+            kinds = {c["kind"]: c for c in capabilities.detect_capabilities(root, None)}
+            build = kinds["build"]
+            self.assertEqual(build["confidence"], "high")
+            self.assertIn("platforms", build)
+            variants = {v["platform"]: v for v in build["platforms"]}
+            self.assertEqual(set(variants), {"windows", "linux"})
+            self.assertEqual(variants["windows"]["command"], ".\\build_win.bat")
+            self.assertIn("build_win.bat", variants["windows"]["source"])
+            self.assertEqual(variants["linux"]["command"], "bash build_linux.sh")
+            self.assertIn("build_linux.sh", variants["linux"]["source"])
+            for variant in build["platforms"]:
+                self.assertEqual(variant["confidence"], "high")
+                self.assertEqual(variant["status"], "untested")
+                self.assertIsNone(variant["evidence"])
+            # 顶层 command 取当前主机变体
+            host = capabilities.evidence.current_platform()
+            if host in variants:
+                self.assertEqual(build["command"], variants[host]["command"])
+            # 来源包含跨平台信息
+            self.assertIn("build_win.bat", build["source"])
+            self.assertIn("build_linux.sh", build["source"])
+
+            # 单平台标记脚本也带 platforms（仅该平台）
+            root_win = make_project(base / "single-win")
+            write_text(root_win / "build_win.bat", "@echo off\r\necho ok\r\n")
+            win_build = {
+                c["kind"]: c for c in capabilities.detect_capabilities(root_win, None)
+            }["build"]
+            self.assertEqual(
+                [(v["platform"], v["command"]) for v in win_build["platforms"]],
+                [("windows", ".\\build_win.bat")],
+            )
+            self.assertEqual(win_build["command"], ".\\build_win.bat")
+            self.assertEqual(win_build["source"], "project script build_win.bat")
+
+            # 平台无关脚本（无平台 token）为单一 any 变体
+            root_any = make_project(base / "any")
+            write_text(root_any / "build.py", "print('ok')\n")
+            any_build = {
+                c["kind"]: c for c in capabilities.detect_capabilities(root_any, None)
+            }["build"]
+            self.assertEqual(
+                any_build["platforms"],
+                [
+                    {
+                        "platform": "any",
+                        "command": "python build.py",
+                        "source": "project script build.py",
+                        "confidence": "high",
+                        "status": "untested",
+                        "evidence": None,
+                        "notes": "",
+                    }
+                ],
+            )
+
+    def test_cmake_debug_only_on_posix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "cmake-debug")
+            write_text(
+                root / "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.16)\nproject(demo)\n"
+                "add_executable(demo main.cpp)\n",
+            )
+            with mock.patch.object(capabilities, "_is_windows", return_value=True):
+                kinds_win = {
+                    c["kind"]: c for c in capabilities.detect_capabilities(root, None)
+                }
+            self.assertNotIn("debug", kinds_win, "Windows/VS2019 不应生成 gdb debug 候选")
+            self.assertIn("build", kinds_win)
+            with mock.patch.object(capabilities, "_is_windows", return_value=False):
+                kinds_posix = {
+                    c["kind"]: c for c in capabilities.detect_capabilities(root, None)
+                }
+            self.assertIn("debug", kinds_posix)
+            self.assertIn("gdb", kinds_posix["debug"]["command"])
 
     def test_readme_commands_detected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -942,6 +1027,177 @@ class VerifyCapabilitiesTest(unittest.TestCase):
             self.assertEqual(by_kind(failed)["test"]["verified"], "inferred")
             self.assertIn("失败", by_kind(failed)["test"]["notes"])
 
+    def test_verify_cross_platform_marks_partial_and_other_untested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            home = base / "home"
+            home.mkdir()
+            root = make_project(base / "cross-verify")
+            write_text(root / "build_win.bat", "@echo off\r\necho win ok\r\n")
+            write_text(root / "build_linux.sh", "#!/bin/sh\necho linux ok\n")
+            manifest = capabilities.reconcile(root, None, home=home)
+            entry = by_kind(manifest)["build"]
+            self.assertEqual(entry["verified"], "inferred")
+            self.assertEqual(len(entry["platforms"]), 2)
+
+            host = capabilities.evidence.current_platform()
+            other = "linux" if host == "windows" else "windows"
+            result = capabilities.verify_manifest(root)
+            verified_entry = by_kind(result)["build"]
+            variants = {v["platform"]: v for v in verified_entry["platforms"]}
+            self.assertEqual(variants[host]["status"], "verified")
+            self.assertTrue(variants[host]["evidence"])
+            self.assertEqual(variants[other]["status"], "untested")
+            self.assertIsNone(variants[other]["evidence"])
+            self.assertIn("实机/CI", variants[other]["notes"])
+            self.assertEqual(verified_entry["verified"], "partial")
+            self.assertIn("当前主机 {}".format(host), verified_entry["notes"])
+            self.assertIn("{} 端未实测".format(other), verified_entry["notes"])
+            self.assertIn("留证据", verified_entry["notes"])
+            # 当前主机证据记录带平台字段
+            rec = ledger.read_json(
+                root
+                / ".harness"
+                / "ledger"
+                / "evidence"
+                / variants[host]["evidence"]
+                / "record.json"
+            )
+            self.assertEqual(rec["platform"], host)
+            self.assertEqual(rec["platform_raw"], sys.platform)
+            # 重跑 reconcile（命令未变）保留 partial 与各变体实测状态
+            again = by_kind(capabilities.reconcile(root, None, home=home))["build"]
+            self.assertEqual(again["verified"], "partial")
+            again_variants = {v["platform"]: v for v in again["platforms"]}
+            self.assertEqual(again_variants[host]["status"], "verified")
+            self.assertEqual(again_variants[other]["status"], "untested")
+
+    def test_verify_cross_platform_generated_skill_notes_untested_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            home = base / "home"
+            home.mkdir()
+            root = make_project(base / "cross-skill")
+            write_text(root / "build_win.bat", "@echo off\r\necho win ok\r\n")
+            write_text(root / "build_linux.sh", "#!/bin/sh\necho linux ok\n")
+            result = capabilities.verify_manifest(
+                root,
+                runner=lambda cmd, cwd, timeout: _FakeProc(0, "ok\n", ""),
+            )
+            entry = by_kind(result)["build"]
+            host = capabilities.evidence.current_platform()
+            other = "linux" if host == "windows" else "windows"
+            self.assertEqual(entry["verified"], "partial")
+            skill_text = (root / entry["path"]).read_text(encoding="utf-8")
+            self.assertIn("partial", skill_text)
+            self.assertIn("{} 端未实测".format(other), skill_text)
+
+    def test_verify_timeout_finishes_fast_and_keeps_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "timeout-proj")
+            cmd = py_cmd("import time; time.sleep(5)")
+            write_json(
+                root / MANIFEST_REL,
+                {
+                    "v": 1,
+                    "skills": [
+                        {
+                            "kind": "run",
+                            "name": "run-proj",
+                            "path": ".claude/skills/run-proj/SKILL.md",
+                            "status": "generated",
+                            "command": cmd,
+                            "verified": "inferred",
+                            "evidence": None,
+                            "source": "test fixture",
+                            "verified_at": None,
+                        }
+                    ],
+                },
+            )
+            started = time.monotonic()
+            with mock.patch.object(capabilities, "TIMEOUT_S", 1):
+                result = capabilities.verify_manifest(root)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 4.0, "timeout 后应快速结束，不能等满 5 秒")
+            entry = by_kind(result)["run"]
+            self.assertEqual(entry["verified"], "inferred")
+            self.assertIn("timeout", entry.get("notes", ""))
+            self.assertTrue(entry["evidence"])
+            rec = ledger.read_json(
+                root / ".harness" / "ledger" / "evidence" / entry["evidence"] / "record.json"
+            )
+            self.assertIsNone(rec["exit_code"])
+            self.assertIn("timeout", rec.get("error", ""))
+
+    def test_verify_stdin_is_devnull_so_interactive_cmd_does_not_hang(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "stdin-proj")
+            cmd = py_cmd("import sys; data = sys.stdin.read(); print('eof-ok')")
+            write_json(
+                root / MANIFEST_REL,
+                {
+                    "v": 1,
+                    "skills": [
+                        {
+                            "kind": "test",
+                            "name": "test-proj",
+                            "path": ".claude/skills/test-proj/SKILL.md",
+                            "status": "generated",
+                            "command": cmd,
+                            "verified": "inferred",
+                            "evidence": None,
+                            "source": "test fixture",
+                            "verified_at": None,
+                        }
+                    ],
+                },
+            )
+            started = time.monotonic()
+            with mock.patch.object(capabilities, "TIMEOUT_S", 3):
+                result = capabilities.verify_manifest(root)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 2.5, "stdin 必须为 DEVNULL，交互读取应立即 EOF 而非挂起")
+            entry = by_kind(result)["test"]
+            self.assertEqual(entry["verified"], "verified")
+            rec = ledger.read_json(
+                root / ".harness" / "ledger" / "evidence" / entry["evidence"] / "record.json"
+            )
+            self.assertIn("eof-ok", rec["stdout_head"])
+
+    def test_verify_failure_notes_keep_exit_and_stderr_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "fail-reason")
+            cmd = py_cmd(
+                "import sys; sys.stderr.write('boom-reason\\n'); sys.exit(3)"
+            )
+            write_json(
+                root / MANIFEST_REL,
+                {
+                    "v": 1,
+                    "skills": [
+                        {
+                            "kind": "build",
+                            "name": "build-proj",
+                            "path": ".claude/skills/build-proj/SKILL.md",
+                            "status": "generated",
+                            "command": cmd,
+                            "verified": "inferred",
+                            "evidence": None,
+                            "source": "test fixture",
+                            "verified_at": None,
+                        }
+                    ],
+                },
+            )
+            result = capabilities.verify_manifest(root)
+            entry = by_kind(result)["build"]
+            self.assertEqual(entry["verified"], "inferred")
+            notes = entry.get("notes", "")
+            self.assertIn("失败", notes)
+            self.assertIn("exit=3", notes)
+            self.assertIn("boom-reason", notes)
+
     def test_script_command_verifies_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -970,8 +1226,12 @@ class VerifyCapabilitiesTest(unittest.TestCase):
                 root_bat = make_project(base / "bat-proj")
                 write_text(root_bat / "build" / "build.bat", "@echo off\r\necho bat ok\r\n")
                 bat_manifest = capabilities.reconcile(root_bat, None, home=home)
-                self.assertEqual(by_kind(bat_manifest)["build"]["command"], "build\\build.bat")
-                bat_result = capabilities.verify_manifest(root_bat)
+                self.assertEqual(by_kind(bat_manifest)["build"]["command"], ".\\build\\build.bat")
+                # 模拟启用 NoDefaultCurrentDirectoryInExePath=1：.\ 前缀仍可找到当前目录脚本
+                with mock.patch.dict(
+                    os.environ, {"NoDefaultCurrentDirectoryInExePath": "1"}
+                ):
+                    bat_result = capabilities.verify_manifest(root_bat)
                 self.assertEqual(by_kind(bat_result)["build"]["verified"], "verified")
                 bat_rec = ledger.read_json(
                     root_bat
@@ -1022,6 +1282,34 @@ class CapabilitiesCliTest(unittest.TestCase):
                 self.assertIn(token, out2)
             self.assertIn("能力", out2)
             self.assertIn("npm run build", out2)
+
+    def test_cli_cross_platform_output_has_platforms_and_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            home = base / "home"
+            home.mkdir()
+            root = make_project(base / "cross-cli")
+            write_text(root / "build_win.bat", "@echo off\r\necho win ok\r\n")
+            write_text(root / "build_linux.sh", "#!/bin/sh\necho linux ok\n")
+            env = dict(os.environ)
+            env["AHAC_HOME"] = str(home)
+            # 未实测（无 --verify）时也应显示平台状态与跨平台警告
+            rc0, out0, err0 = run_cli(["capabilities"], cwd=root, env=env)
+            self.assertEqual(rc0, 0, err0)
+            self.assertIn("windows=untested", out0)
+            self.assertIn("linux=untested", out0)
+            self.assertIn(capabilities.CROSS_PLATFORM_WARNING, out0)
+
+            rc, out, err = run_cli(["capabilities", "--verify"], cwd=root, env=env)
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("Traceback", err)
+            self.assertIn("platforms:", out)
+            host = capabilities.evidence.current_platform()
+            other = "linux" if host == "windows" else "windows"
+            self.assertIn("{}=verified(".format(host), out)
+            self.assertIn("{}=untested(需实机/CI)".format(other), out)
+            self.assertIn("partial", out)
+            self.assertIn(capabilities.CROSS_PLATFORM_WARNING, out)
 
     def test_cli_capabilities_empty_project(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -784,6 +784,36 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(_settings_path(root).read_text(encoding="utf-8"), "{broken")
 
 
+class CrossPlatformSetupWarningTest(unittest.TestCase):
+    def test_setup_reports_cross_platform_script_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = make_project(base / "cross-proj")
+            (root / "build_win.bat").write_text(
+                "@echo off\r\necho win\r\n", encoding="utf-8"
+            )
+            (root / "build_linux.sh").write_text(
+                "#!/bin/sh\necho linux\n", encoding="utf-8"
+            )
+            result = setup_cmd.run_setup(root, goal_text="目标", dry_run=True)
+            note = result.get("cross_platform_note") or ""
+            self.assertIn("检测到跨平台脚本", note)
+            self.assertIn("build", note)
+            self.assertIn("windows=build_win.bat", note)
+            self.assertIn("linux=build_linux.sh", note)
+            self.assertIn("未实测请勿将待办标 checked", note)
+
+            rc, out, err = run_cli(["setup", "--dry-run", "--goal", "目标"], cwd=root)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("跨平台提示:", out)
+            self.assertIn("检测到跨平台脚本", out)
+
+            # 无跨平台脚本的项目不产生该提示
+            plain = make_project(base / "plain-proj")
+            result_plain = setup_cmd.run_setup(plain, goal_text="目标", dry_run=True)
+            self.assertEqual(result_plain.get("cross_platform_note"), "")
+
+
 class ClaudeMdPointerMigrationTest(unittest.TestCase):
     def test_setup_migrates_claude_md_content_to_agents_md_and_writes_pointer(self):
         with tempfile.TemporaryDirectory() as tmp:

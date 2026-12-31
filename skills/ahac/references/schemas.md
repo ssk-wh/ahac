@@ -130,6 +130,8 @@
   "ts": "2026-12-30T10:00:00+08:00",
   "cmd": "python -m pytest -q",
   "cwd": "<项目根绝对路径>",
+  "platform": "windows",
+  "platform_raw": "win32",
   "exit_code": 1,
   "stdout_head": "（stdout 前 ≤2000 字符）",
   "stderr_head": "（stderr 前 ≤2000 字符）",
@@ -140,7 +142,8 @@
 ```
 
 - `id` = `<YYYYMMDDHHMMSS>-<safe_tag>`（冲突追加 `-2`、`-3`）；`safe_tag` 仅保留 `[A-Za-z0-9_-]`，缺省 `cmd`。
-- 超时/异常时 `exit_code` 为 `null` 且可选 `error` 字段说明；绝不伪造 exit code。
+- `platform` 为 `sys.platform` 归一化值（`win32/cygwin/msys` → `windows`，`linux*` → `linux`，`darwin` → `macos`，其它原样）；`platform_raw` 为原始 `sys.platform`。旧证据记录无 `platform` 视为未知（legacy），不能用于满足跨平台双端校验。
+- 超时/异常时 `exit_code` 为 `null` 且可选 `error` 字段说明（如 `timeout after 60s`）；执行器关闭 stdin（`DEVNULL`）并按超时杀进程树；绝不伪造 exit code。
 - 生成方式：`ahac evidence add --cmd <命令> [--tag <标签>] [--timeout 60] [--json]`；`capabilities --verify` 对每个候选命令也写同形状记录（`tag = cap-<kind>`）。
 
 ## 4. `.harness/experience/<slug>.md` 与 `INDEX.md`
@@ -244,13 +247,24 @@ setup 写入的默认模板：
       "evidence": "20261230100000-cap-build",
       "source": "package.json scripts.build",
       "verified_at": "2026-12-30T10:00:00+08:00",
-      "notes": "实测通过"
+      "notes": "实测通过",
+      "platforms": [
+        {
+          "platform": "any",
+          "command": "npm run build",
+          "source": "package.json scripts.build",
+          "confidence": "high",
+          "status": "verified",
+          "evidence": "20261230100000-cap-build",
+          "notes": "实测通过"
+        }
+      ]
     }
   ]
 }
 ```
 
-`kind` ∈ `build|run|debug|test`；`status` ∈ `reused|generated`；`verified` ∈ `verified|inferred|unknown`；`evidence` 为证据 id 或 null。
+`kind` ∈ `build|run|debug|test`；`status` ∈ `reused|generated`；`verified` ∈ `verified|inferred|unknown|partial`；`evidence` 为证据 id 或 null。`platforms` 为平台变体列表：`platform` ∈ `windows|linux|macos|any`，变体 `status` ∈ `untested|verified|inferred`；`--verify` 只执行 `any` 或当前主机变体，其它平台保持 `untested` 并写 `notes: 需在 <platform> 实机/CI 实测`；当前主机通过但另有平台未实测时条目 `verified: partial`。旧条目无 `platforms` 按单一 `any` 变体（`command` 取条目 `command`）兼容处理。
 
 ## 8. `plans/` 待办格式（固定模板）
 
@@ -283,6 +297,7 @@ created: 2026-12-30  # YYYY-MM-DD
 - `进展` 至少一条记录，每条须顶格以 `- YYYY-MM-DD HH:MM:SS ` 真实时间戳开头（缺 `- ` 前缀、缺时间戳或时间戳非法均报错；缩进续行、空行、单行 `<!-- ... -->` 注释与围栏代码块除外）；
 - `type: bug` + `status: done|checked` 须有真实验证记录：存在证据 id / `evidence/<id>/record.json` 路径、用户验证关键词（`用户验证`/`验证人`/`验收`/`验证轮次`/`轮次`）+ 明确「通过」（排除`不通过`/`未通过`）、或引用同名附件目录媒体文件（`.png/.jpg/.jpeg/.gif/.webp/.mp4/.mov/.mkv`）；
 - `status: checked`（任意 type）须固化校验证据：`验证` 章节引用存在的 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；且不得引用临时目录路径（`tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`AppData\Local\Temp` 等），否则 `plans check` 报错并拒绝归档。
+- **跨平台待办 `checked` 强制双端证据**：标题 + `背景` + `目标` + `验证` 命中跨平台关键词（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，`验证` 章节引用的已落盘证据记录必须至少包含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失则报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能计入。
 
 ## 9. 规则区块与生成标记（与代码常量一致）
 

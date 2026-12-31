@@ -26,11 +26,12 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import ledger, scan
+from . import evidence, ledger, scan
 
 AHAC_ROOT = Path(__file__).resolve().parent.parent.parent
 TEMPLATES_DIR = AHAC_ROOT / "templates"
@@ -91,7 +92,17 @@ STACK_RELEVANCE_KEYWORDS = {
 # CMakePresets 名称来自不受信的 JSON：只允许安全字符，否则回退到无 preset 命令
 SAFE_PRESET_NAME_RE = re.compile(r"^[A-Za-z0-9_.+-]+$")
 SAFE_CMAKE_DIR_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
-VERIFIED_STATES = ("verified", "inferred", "unknown")
+VERIFIED_STATES = ("verified", "inferred", "unknown", "partial")
+CROSS_PLATFORM_WARNING = (
+    "跨平台：仅实测当前主机，另一端必须在对应平台实机/CI 验证并留证据；未实测端不得把待办标 checked"
+)
+# 脚本文件名主干平台标记（token 级）：用于识别跨平台脚本对（如 build_win.bat + build_linux.sh）
+PLATFORM_TOKEN_MAP = {
+    "windows": ("win", "windows", "win32", "msvc", "vs"),
+    "linux": ("linux", "ubuntu", "uos", "kylin"),
+    "macos": ("mac", "macos", "osx", "darwin"),
+}
+PLATFORM_ORDER = ("windows", "linux", "macos")
 
 # 项目脚本识别（优先级最高：项目自带构建/运行/测试/调试脚本比清单推断更可靠）
 PROJECT_SCRIPT_EXTS = (".sh", ".bat", ".cmd", ".ps1", ".py")
@@ -303,20 +314,46 @@ def _now_iso() -> str:
 
 
 def _add(
-    out: Dict[str, Dict[str, str]],
+    out: Dict[str, Dict[str, Any]],
     kind: str,
     command: str,
     source: str,
     confidence: str,
+    platforms: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
-    """每个能力类型只保留首个（优先级最高的）候选。"""
+    """每个能力类型只保留首个（优先级最高的）候选；``platforms`` 仅跨平台脚本候选携带。"""
     if kind in out:
         return
-    out[kind] = {
+    entry: Dict[str, Any] = {
         "kind": kind,
         "command": command,
         "source": source,
         "confidence": confidence if confidence in ("high", "low") else "low",
+    }
+    if platforms is not None:
+        entry["platforms"] = platforms
+    out[kind] = entry
+
+
+def _is_windows() -> bool:
+    """当前主机是否为 Windows（CMake 的 gdb 调试候选仅 POSIX 适用）。"""
+    return os.name == "nt" or sys.platform.startswith("win")
+
+
+def _variant(
+    platform: str,
+    command: str,
+    source: str,
+    confidence: str = "high",
+) -> Dict[str, Any]:
+    return {
+        "platform": platform,
+        "command": command,
+        "source": source,
+        "confidence": confidence if confidence in ("high", "low") else "low",
+        "status": "untested",
+        "evidence": None,
+        "notes": "",
     }
 
 
@@ -360,6 +397,16 @@ def _script_kind(stem: str) -> str:
     return ""
 
 
+def _script_platform(stem: str) -> str:
+    """按文件名主干 token 识别脚本所属平台；无平台标记返回 ``any``。"""
+    tokens = _camel_split_tokenize(stem)
+    for platform in PLATFORM_ORDER:
+        for token in PLATFORM_TOKEN_MAP[platform]:
+            if token in tokens:
+                return platform
+    return "any"
+
+
 def _quote_path(path: str) -> str:
     return '"' + path + '"' if any(ch.isspace() for ch in path) else path
 
@@ -372,9 +419,9 @@ def _script_command(rel_posix: str, ext: str) -> str:
         return "python " + _quote_path(rel_posix)
     if ext == ".ps1":
         return "powershell -ExecutionPolicy Bypass -File " + _quote_path(rel_posix)
-    # .bat/.cmd：Windows cmd 不把 / 当路径分隔符，嵌套路径必须用反斜杠
-    sep = "\\" if os.name == "nt" else "/"
-    return _quote_path(rel_posix.replace("/", sep))
+    # .bat/.cmd：必须带 .\ 前缀（NoDefaultCurrentDirectoryInExePath=1 时裸名找不到），
+    # 且 Windows cmd 不把 / 当路径分隔符，嵌套路径用反斜杠
+    return _quote_path(".\\" + rel_posix.replace("/", "\\"))
 
 
 def _script_ext_rank(ext: str) -> int:
@@ -451,8 +498,12 @@ def _collect_script_candidates(root: Path) -> List[Path]:
     return collected
 
 
-def _detect_project_scripts(root: Path, out: Dict[str, Dict[str, str]]) -> None:
-    """识别项目自带脚本（build.sh/build.bat/run.py 等），优先于清单推断。"""
+def _detect_project_scripts(root: Path, out: Dict[str, Dict[str, Any]]) -> None:
+    """识别项目自带脚本（build.sh/build.bat/run.py 等），优先于清单推断。
+
+    同一能力类型若存在多个平台标记脚本（如 build_win.bat + build_linux.sh），
+    生成带 ``platforms`` 变体列表的跨平台候选；顶层 ``command`` 取当前主机变体（或首个）。
+    """
     grouped: Dict[Path, List[Path]] = {}
     root_paths: List[Path] = []
     for path in _collect_script_candidates(root):
@@ -479,6 +530,9 @@ def _detect_project_scripts(root: Path, out: Dict[str, Dict[str, str]]) -> None:
     for dir_path in sorted(grouped, key=_group_key):
         ordered.append((dir_path, grouped[dir_path]))
 
+    # 每个类型按平台收集变体（同一平台保留首个命中的脚本，保持原有优先级）
+    variants_by_kind: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    kind_order: List[str] = []
     for base_dir, paths in ordered:
         ranked = sorted(
             paths,
@@ -492,14 +546,35 @@ def _detect_project_scripts(root: Path, out: Dict[str, Dict[str, str]]) -> None:
             kind = _script_kind(path.stem)
             if not kind:
                 continue
+            platform = _script_platform(path.stem)
+            per_kind = variants_by_kind.setdefault(kind, {})
+            if platform in per_kind:
+                continue
             rel_posix = path.relative_to(root).as_posix()
-            _add(
-                out,
-                kind,
+            per_kind[platform] = _variant(
+                platform,
                 _script_command(rel_posix, path.suffix.lower()),
                 "project script " + rel_posix,
                 "high",
             )
+            if kind not in kind_order:
+                kind_order.append(kind)
+
+    host = evidence.current_platform()
+    for kind in kind_order:
+        per_kind = variants_by_kind[kind]
+        tagged = [per_kind[p] for p in PLATFORM_ORDER if p in per_kind]
+        # 存在平台标记脚本时以各平台脚本为准；否则为单一平台无关（any）脚本
+        chosen = tagged if tagged else [per_kind["any"]]
+        primary = next((v for v in chosen if v["platform"] == host), None)
+        if primary is None:
+            primary = next((v for v in chosen if v["platform"] == "any"), chosen[0])
+        if len(chosen) == 1:
+            source = chosen[0]["source"]
+        else:
+            rels = [str(v["source"]).replace("project script ", "", 1) for v in chosen]
+            source = "project script " + ", ".join(rels)
+        _add(out, kind, primary["command"], source, "high", platforms=chosen)
 
 
 def _find_readme(root: Path) -> Optional[Path]:
@@ -907,8 +982,9 @@ def _detect_cmake(root: Path, out: Dict[str, Dict[str, str]]) -> None:
             "high",
         )
 
+    # gdb 调试命令仅 POSIX 适用；Windows/VS2019 无 gdb，不生成该 debug 候选
     match = ADD_EXECUTABLE_RE.search(text)
-    if match and "${" not in match.group(1):
+    if match and "${" not in match.group(1) and not _is_windows():
         target = match.group(1)
         _add(
             out,
@@ -985,14 +1061,14 @@ def _detect_java(root: Path, out: Dict[str, Dict[str, str]]) -> None:
     _add(out, "test", gradle + " test", gradle_file, "high")
 
 
-def detect_capabilities(root: Path, profile: Optional[dict] = None) -> List[Dict[str, str]]:
+def detect_capabilities(root: Path, profile: Optional[dict] = None) -> List[Dict[str, Any]]:
     """按项目清单识别能力候选；每个能力类型最多一条，无线索的类型跳过。
 
     ``profile`` 为 ``scan.scan_project`` 结果（可为 None）；识别直接读取清单文件，
     保留参数以符合统一接口并便于后续与图像信息对齐。
     """
     root_path = Path(root).resolve()
-    out: Dict[str, Dict[str, str]] = {}
+    out: Dict[str, Dict[str, Any]] = {}
     # 优先级：项目脚本 → README 命令 → 清单/manifest 推断（CMake 仅作兜底）
     _detect_project_scripts(root_path, out)
     _detect_readme(root_path, out)
@@ -1198,6 +1274,8 @@ def _status_line(entry: Dict[str, Any]) -> str:
     notes = str(entry.get("notes") or "").strip()
     if verified == "verified":
         return "verified（已实测通过）"
+    if verified == "partial":
+        return "partial（{}）".format(notes or "跨平台部分实测：未实测端需在对应平台/CI 验证")
     if verified == "unknown":
         return "unknown（未实测）"
     return "inferred（{}）".format(notes or "未实测")
@@ -1277,6 +1355,98 @@ def _manifest_path(root: Path) -> Path:
     return root / MANIFEST_REL
 
 
+def _candidate_variants(cand: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """把候选转换为 manifest 的 ``platforms`` 变体列表（未实测初始态）。"""
+    raw = cand.get("platforms")
+    variants: List[Dict[str, Any]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            platform = str(item.get("platform") or "any")
+            confidence = item.get("confidence")
+            variants.append(
+                {
+                    "platform": platform,
+                    "command": str(item.get("command") or ""),
+                    "source": str(item.get("source") or cand.get("source") or ""),
+                    "confidence": confidence
+                    if confidence in ("high", "low")
+                    else (cand.get("confidence") if cand.get("confidence") in ("high", "low") else "low"),
+                    "status": "untested",
+                    "evidence": None,
+                    "notes": "",
+                }
+            )
+    if not variants:
+        confidence = cand.get("confidence")
+        variants.append(
+            {
+                "platform": "any",
+                "command": str(cand.get("command") or ""),
+                "source": str(cand.get("source") or ""),
+                "confidence": confidence if confidence in ("high", "low") else "low",
+                "status": "untested",
+                "evidence": None,
+                "notes": "",
+            }
+        )
+    return variants
+
+
+def _cross_platform_hint(variants: List[Dict[str, Any]]) -> str:
+    platforms = [str(v.get("platform") or "any") for v in variants]
+    if len(platforms) < 2:
+        return ""
+    return "；跨平台：{} 需各端实机/CI 分别实测并留证据".format("、".join(platforms))
+
+
+def _collect_cross_platform_scripts(root_path: Path) -> List[str]:
+    """扫描项目脚本，返回存在多平台变体的能力类型说明（如 `build: windows=..., linux=...`）。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        _detect_project_scripts(root_path, out)
+    except Exception:
+        return []
+    notes: List[str] = []
+    for kind in KINDS:
+        cand = out.get(kind)
+        if not isinstance(cand, dict):
+            continue
+        variants = cand.get("platforms")
+        if not isinstance(variants, list):
+            continue
+        specific = [
+            v
+            for v in variants
+            if isinstance(v, dict)
+            and str(v.get("platform") or "any") not in ("", "any")
+        ]
+        plats: List[str] = []
+        for v in specific:
+            p = str(v.get("platform"))
+            if p not in plats:
+                plats.append(p)
+        if len(plats) < 2:
+            continue
+        parts: List[str] = []
+        for p in PLATFORM_ORDER:
+            if p not in plats:
+                continue
+            for v in specific:
+                if str(v.get("platform")) == p:
+                    rel = str(v.get("source") or "").replace("project script ", "", 1)
+                    parts.append("{}={}".format(p, rel))
+                    break
+        notes.append("{}: {}".format(kind, ", ".join(parts)))
+    return notes
+
+
+def detect_cross_platform_scripts(root: Any) -> List[str]:
+    """检测项目是否存在跨平台脚本对（供 setup 提示跨平台实测约束）。"""
+    return _collect_cross_platform_scripts(Path(root).resolve())
+
+
 def reconcile(
     root: Path,
     profile: Optional[dict] = None,
@@ -1305,6 +1475,8 @@ def reconcile(
 
     for cand in candidates:
         kind = cand["kind"]
+        variants = _candidate_variants(cand)
+        hint = _cross_platform_hint(variants)
         matched = _find_reusable(kind, existing, stacks, used)
         if matched is not None:
             used.add((matched["name"], matched["path"]))
@@ -1318,7 +1490,8 @@ def reconcile(
                 "evidence": None,
                 "source": cand["source"],
                 "verified_at": None,
-                "notes": "复用已有 skill: {}（未实测）".format(matched["path"]),
+                "notes": "复用已有 skill: {}（未实测）{}".format(matched["path"], hint),
+                "platforms": variants,
             }
         else:
             name = "{}-{}".format(kind, slug)
@@ -1332,7 +1505,8 @@ def reconcile(
                 "evidence": None,
                 "source": cand["source"],
                 "verified_at": None,
-                "notes": "未实测（仅推断）",
+                "notes": "未实测（仅推断）" + hint,
+                "platforms": variants,
             }
 
         prev_entry = prev_by_kind.get(kind)
@@ -1347,6 +1521,29 @@ def reconcile(
             for key in ("verified", "evidence", "verified_at", "notes"):
                 if key in prev_entry:
                     entry[key] = prev_entry[key]
+            prev_variants = prev_entry.get("platforms")
+            if isinstance(prev_variants, list):
+                prev_by_plat = {
+                    str(v.get("platform")): v
+                    for v in prev_variants
+                    if isinstance(v, dict)
+                }
+                for variant in entry["platforms"]:
+                    pv = prev_by_plat.get(variant["platform"])
+                    if pv and pv.get("command") == variant["command"]:
+                        for key in ("status", "evidence", "notes"):
+                            if key in pv:
+                                variant[key] = pv[key]
+            # 旧条目无 platforms：把既有 verified/evidence 回填到 any 变体
+            if (
+                entry.get("verified") in ("verified", "inferred")
+                and entry.get("evidence")
+            ):
+                for variant in entry["platforms"]:
+                    if variant["platform"] == "any" and variant.get("status") == "untested":
+                        variant["status"] = entry["verified"]
+                        variant["evidence"] = entry["evidence"]
+                        variant["notes"] = entry.get("notes") or ""
         entries.append(entry)
 
     manifest: Dict[str, Any] = {"v": 1, "skills": entries}
@@ -1374,24 +1571,18 @@ def _as_text(value: Any) -> str:
 
 
 def _max_process_runner(cmd: str, cwd: Path) -> Any:
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-    return subprocess.run(
-        cmd,
-        shell=True,
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=TIMEOUT_S,
-        env=env,
-    )
+    # 与 evidence 共用健壮执行器：stdin=DEVNULL 防交互挂起、超时杀进程树
+    return evidence.run_process(cmd, cwd, TIMEOUT_S)
 
 
 def _write_evidence_record(
-    root: Path, cmd: str, tag: str, exit_code: Optional[int], stdout: str, stderr: str
+    root: Path,
+    cmd: str,
+    tag: str,
+    exit_code: Optional[int],
+    stdout: str,
+    stderr: str,
+    error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """最小版证据记录（Task 6 实现 evidence.add_evidence 后优先走它）。"""
     now = datetime.now().astimezone()
@@ -1410,12 +1601,16 @@ def _write_evidence_record(
         "ts": now.isoformat(timespec="seconds"),
         "cmd": cmd,
         "cwd": str(root),
+        "platform": evidence.current_platform(),
+        "platform_raw": sys.platform,
         "exit_code": exit_code,
         "stdout_head": stdout_text[:EVIDENCE_HEAD_CHARS],
         "stderr_head": stderr_text[:EVIDENCE_HEAD_CHARS],
         "stdout_sha256": hashlib.sha256(stdout_text.encode("utf-8")).hexdigest(),
         "stderr_sha256": hashlib.sha256(stderr_text.encode("utf-8")).hexdigest(),
     }
+    if error:
+        record["error"] = error
     ledger.write_json_atomic(evidence_root / evidence_id / "record.json", record)
     return record
 
@@ -1441,13 +1636,14 @@ def _execute_and_record(
         add_fn = _get_add_evidence()
         if add_fn is not None:
             try:
-                record = add_fn(root, cmd, tag)
+                record = add_fn(root, cmd, tag, timeout=TIMEOUT_S)
                 if (
                     isinstance(record, dict)
                     and record.get("id")
                     and "exit_code" in record
                 ):
-                    return record, None
+                    # 不吞掉证据记录里的超时/异常原因（error 字段）
+                    return record, (record.get("error") or None)
             except Exception:
                 pass  # 证据模块异常时退回内置最小实现，避免误判 verified
 
@@ -1472,14 +1668,17 @@ def _execute_and_record(
         error = "{}: {}".format(exc.__class__.__name__, exc)
         stderr = "[ahac] exception: " + error
 
-    record = _write_evidence_record(root, cmd, tag, exit_code, stdout, stderr)
+    record = _write_evidence_record(
+        root, cmd, tag, exit_code, stdout, stderr, error=error
+    )
     return record, error
 
 
 def _failure_summary(record: Dict[str, Any], error: Optional[str]) -> str:
     parts: List[str] = []
-    if error:
-        parts.append("异常: " + error)
+    reason = error or _as_text(record.get("error"))
+    if reason:
+        parts.append("异常: " + reason)
     exit_code = record.get("exit_code")
     if exit_code is not None:
         parts.append("exit={}".format(exit_code))
@@ -1494,14 +1693,47 @@ def _failure_summary(record: Dict[str, Any], error: Optional[str]) -> str:
     return "; ".join(parts) or "命令执行失败"
 
 
+def _entry_variants(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """读取条目 platforms；旧条目（无 platforms）按单条 ``any`` 变体兼容处理。"""
+    raw = entry.get("platforms")
+    if isinstance(raw, list):
+        variants = [item for item in raw if isinstance(item, dict)]
+        if variants:
+            for variant in variants:
+                variant.setdefault("platform", "any")
+                variant.setdefault("status", "untested")
+                variant.setdefault("evidence", None)
+                variant.setdefault("notes", "")
+                if not isinstance(variant.get("command"), str):
+                    variant["command"] = str(variant.get("command") or "")
+            return variants
+    return [
+        {
+            "platform": "any",
+            "command": entry.get("command") if isinstance(entry.get("command"), str) else "",
+            "source": str(entry.get("source") or ""),
+            "confidence": entry.get("confidence")
+            if entry.get("confidence") in ("high", "low")
+            else "low",
+            "status": "untested",
+            "evidence": None,
+            "notes": "",
+        }
+    ]
+
+
 def verify_manifest(
     root: Path,
     runner: Optional[Callable[[str, str, int], Any]] = None,
 ) -> Dict[str, Any]:
-    """实际执行 manifest 中每个候选命令并更新 verified/evidence；绝不假报 verified。
+    """实际执行 manifest 中候选命令并更新 verified/evidence；绝不假报 verified。
 
-    ``runner(cmd, cwd, timeout)`` 可注入替代执行器（测试用），需返回带
-    ``returncode``/``stdout``/``stderr`` 属性的对象；默认用 subprocess.run(shell=True)。
+    - 跨平台变体：只执行 ``platform`` 为 ``any`` 或当前主机的变体；其它平台保持
+      ``untested`` 并注明 "需在 <platform> 实机/CI 实测"，绝不标 verified；
+    - 当前主机实测通过但仍有其它平台未实测 → 条目 ``verified: partial``；
+    - 全部变体实测通过 → ``verified``；当前主机失败/异常/超时 → ``inferred`` 并保留原因；
+    - ``runner(cmd, cwd, timeout)`` 可注入替代执行器（测试用），需返回带
+      ``returncode``/``stdout``/``stderr`` 属性的对象；默认用健壮执行器（stdin DEVNULL、杀进程树）。
     """
     root_path = Path(root).resolve()
     manifest = _load_manifest(root_path)
@@ -1512,25 +1744,88 @@ def verify_manifest(
         skills = []
         manifest["skills"] = skills
 
+    host = evidence.current_platform()
     for entry in skills:
         if not isinstance(entry, dict):
             continue
-        cmd = entry.get("command")
-        if not isinstance(cmd, str) or not cmd.strip():
+        variants = _entry_variants(entry)
+        entry["platforms"] = variants
+        runnable: List[Dict[str, Any]] = []
+        other_platforms: List[str] = []
+        for variant in variants:
+            plat = str(variant.get("platform") or "any")
+            if plat not in ("any", host):
+                variant["status"] = "untested"
+                variant["evidence"] = None
+                variant["notes"] = "需在 {} 实机/CI 实测".format(plat)
+                if plat not in other_platforms:
+                    other_platforms.append(plat)
+            else:
+                runnable.append(variant)
+
+        usable = [
+            v
+            for v in runnable
+            if isinstance(v.get("command"), str) and v["command"].strip()
+        ]
+        if not usable:
             entry["verified"] = "unknown"
             entry["notes"] = "无命令可实测"
+            entry["evidence"] = None
+            for variant in runnable:
+                variant["status"] = "untested"
+                variant["evidence"] = None
+                variant["notes"] = "无命令可实测"
+            if entry.get("status") == "generated":
+                _write_generated_skill(root_path, entry)
             continue
+
         kind = str(entry.get("kind") or "cap")
-        tag = "cap-" + kind
-        record, error = _execute_and_record(root_path, cmd, tag, runner)
-        ok = error is None and record.get("exit_code") == 0
-        entry["verified"] = "verified" if ok else "inferred"
-        entry["evidence"] = record.get("id")
+        tag_base = "cap-" + kind
+        for variant in usable:
+            cmd = variant["command"]
+            tag = (
+                tag_base
+                if len(usable) == 1
+                else "{}-{}".format(tag_base, variant.get("platform") or "any")
+            )
+            record, error = _execute_and_record(root_path, cmd, tag, runner)
+            ok = error is None and record.get("exit_code") == 0
+            variant["status"] = "verified" if ok else "inferred"
+            variant["evidence"] = record.get("id")
+            if ok:
+                variant["notes"] = "实测通过"
+            else:
+                variant["notes"] = "实测失败: " + _failure_summary(record, error)
+
+        host_ok = all(v["status"] == "verified" for v in usable)
+        failed_note = next(
+            (v["notes"] for v in usable if v["status"] != "verified"), ""
+        )
+        primary = next(
+            (v for v in usable if v.get("platform") == host), usable[0]
+        )
+        entry["command"] = primary["command"]
+        entry["evidence"] = primary.get("evidence")
         entry["verified_at"] = _now_iso()
-        if ok:
+        if host_ok and not other_platforms:
+            entry["verified"] = "verified"
             entry["notes"] = "实测通过"
+        elif host_ok and other_platforms:
+            entry["verified"] = "partial"
+            entry["notes"] = (
+                "当前主机 {} 已实测；{} 端未实测，需在对应平台/CI 构建并各自留证据".format(
+                    host, "、".join(other_platforms)
+                )
+            )
         else:
-            entry["notes"] = "实测失败: " + _failure_summary(record, error)
+            entry["verified"] = "inferred"
+            notes = failed_note or "实测失败"
+            if other_platforms:
+                notes += "；{} 端未实测，需在对应平台/CI 构建并各自留证据".format(
+                    "、".join(other_platforms)
+                )
+            entry["notes"] = notes
         if entry.get("status") == "generated":
             _write_generated_skill(root_path, entry)
 
@@ -1543,8 +1838,40 @@ def verify_manifest(
 # ---------------------------------------------------------------------------
 
 
+def _variant_report(variant: Dict[str, Any]) -> str:
+    platform = str(variant.get("platform") or "any")
+    status = str(variant.get("status") or "untested")
+    if status == "verified":
+        evidence_id = variant.get("evidence")
+        if evidence_id:
+            return "{}=verified({})".format(platform, evidence_id)
+        return "{}=verified".format(platform)
+    if status == "inferred":
+        return "{}=inferred".format(platform)
+    if platform == "any":
+        return "any=untested"
+    return "{}=untested(需实机/CI)".format(platform)
+
+
+def _entry_platforms_text(entry: Dict[str, Any]) -> Tuple[str, bool]:
+    variants = entry.get("platforms")
+    if isinstance(variants, list) and variants:
+        items = [v for v in variants if isinstance(v, dict)]
+        if items:
+            text = ", ".join(_variant_report(v) for v in items)
+            return "platforms: " + text, len(items) > 1
+    verified = entry.get("verified")
+    status = verified if verified in ("verified", "inferred") else "untested"
+    variant = {
+        "platform": "any",
+        "status": status,
+        "evidence": entry.get("evidence"),
+    }
+    return "platforms: " + _variant_report(variant), False
+
+
 def format_report(manifest: Dict[str, Any], root: Path) -> str:
-    """中文可读表格：类型/名称/状态/验证/证据/命令。"""
+    """中文可读表格：类型/名称/状态/验证/证据/平台/命令；跨平台条目附警告。"""
     skills = manifest.get("skills") or []
     lines = [
         "能力 skill 清单（项目根: {}，清单: {}）".format(Path(root).resolve(), MANIFEST_REL)
@@ -1552,21 +1879,28 @@ def format_report(manifest: Dict[str, Any], root: Path) -> str:
     if not skills:
         lines.append("未识别到能力候选（无清单文件或无可推断命令）。")
         return "\n".join(lines)
-    lines.append("类型 | 名称 | 状态 | 验证 | 证据 | 命令")
-    lines.append("--- | --- | --- | --- | --- | ---")
+    lines.append("类型 | 名称 | 状态 | 验证 | 证据 | 平台 | 命令")
+    lines.append("--- | --- | --- | --- | --- | --- | ---")
+    has_cross_platform = False
     for entry in skills:
         if not isinstance(entry, dict):
             continue
+        platforms_text, multi = _entry_platforms_text(entry)
+        if multi or entry.get("verified") == "partial":
+            has_cross_platform = True
         lines.append(
-            "{} | {} | {} | {} | {} | {}".format(
+            "{} | {} | {} | {} | {} | {} | {}".format(
                 entry.get("kind") or "-",
                 entry.get("name") or "-",
                 entry.get("status") or "-",
                 entry.get("verified") or "-",
                 entry.get("evidence") or "-",
+                platforms_text,
                 entry.get("command") or "-",
             )
         )
+    if has_cross_platform:
+        lines.append(CROSS_PLATFORM_WARNING)
     return "\n".join(lines)
 
 
