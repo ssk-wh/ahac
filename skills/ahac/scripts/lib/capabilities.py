@@ -1608,6 +1608,8 @@ def _write_evidence_record(
         "stderr_head": stderr_text[:EVIDENCE_HEAD_CHARS],
         "stdout_sha256": hashlib.sha256(stdout_text.encode("utf-8")).hexdigest(),
         "stderr_sha256": hashlib.sha256(stderr_text.encode("utf-8")).hexdigest(),
+        "artifacts": [],
+        "artifact_found": False,
     }
     if error:
         record["error"] = error

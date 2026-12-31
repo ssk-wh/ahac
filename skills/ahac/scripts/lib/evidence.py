@@ -1,8 +1,14 @@
 """真实证据落盘（设计 §5.9）。
 
-``add_evidence(root, cmd, tag, runner=None, timeout=60)`` 真实执行命令，把 exit code、
-stdout/stderr 截断摘要（≤2000 字符）与全量 sha256 写入
+``add_evidence(root, cmd, tag, artifacts=None, runner=None, timeout=60)`` 真实执行命令，把
+exit code、stdout/stderr 截断摘要（≤2000 字符）与全量 sha256 写入
 ``.harness/ledger/evidence/<id>/record.json``，返回记录字典。
+
+- ``artifacts``：构建/验证产物路径（str 或路径列表，可空）。相对路径相对项目根解析；
+  仅项目根（含子目录）内的路径才检测，根外路径记为 ``exists: false`` 并写 ``note``。
+  每条产物记录 ``{path, exists, kind(file|dir|null), size, sha256}``（目录 size/sha256 为 null，
+  存在即算检测到，0 字节文件也算存在）；顶层 ``artifact_found`` 为任一产物存在。
+  未传 ``artifacts`` 时写 ``artifacts: []``、``artifact_found: false``。
 
 - 证据 id 形如 ``<YYYYMMDDHHMMSS>-<safe_tag>``，同名冲突追加 ``-2``、``-3``；
 - 记录带 ``platform``（归一化平台：windows/linux/macos/其它原值）与 ``platform_raw``（``sys.platform``），
@@ -23,7 +29,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import ledger
 
@@ -167,14 +173,78 @@ def _run_command(
     return runner(cmd, cwd, timeout)
 
 
+def _normalize_artifacts(artifacts: Any) -> List[str]:
+    """把 artifacts（None / str / Path / 可迭代）归一化为路径字符串列表。"""
+    if artifacts is None:
+        return []
+    if isinstance(artifacts, (str, os.PathLike)):
+        items = [artifacts]
+    else:
+        try:
+            items = list(artifacts)
+        except TypeError:
+            items = [artifacts]
+    normalized: List[str] = []
+    for item in items:
+        text = _as_text(item)
+        if text.strip():
+            normalized.append(text)
+    return normalized
+
+
+def _inspect_artifact(root_path: Path, raw: str) -> Dict[str, Any]:
+    """检测单个产物（仅项目根内的路径视为有效；根外路径 exists=false + note）。"""
+    info: Dict[str, Any] = {
+        "path": raw,
+        "exists": False,
+        "kind": None,
+        "size": None,
+        "sha256": None,
+    }
+    candidate = Path(raw)
+    target = candidate if candidate.is_absolute() else (root_path / candidate)
+    try:
+        resolved = target.resolve()
+    except OSError as exc:
+        info["note"] = "路径解析失败: {}: {}".format(exc.__class__.__name__, exc)
+        return info
+    try:
+        resolved.relative_to(root_path)
+    except ValueError:
+        info["note"] = "路径位于项目根之外，不视为构建产物"
+        return info
+    try:
+        if resolved.is_file():
+            st = resolved.stat()
+            hasher = hashlib.sha256()
+            with open(str(resolved), "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            info["exists"] = True
+            info["kind"] = "file"
+            info["size"] = int(st.st_size)
+            info["sha256"] = hasher.hexdigest()
+        elif resolved.is_dir():
+            info["exists"] = True
+            info["kind"] = "dir"
+    except OSError as exc:
+        info["exists"] = False
+        info["kind"] = None
+        info["size"] = None
+        info["sha256"] = None
+        info["note"] = "检测失败: {}: {}".format(exc.__class__.__name__, exc)
+    return info
+
+
 def add_evidence(
     root: Any,
     cmd: str,
     tag: str,
+    artifacts: Any = None,
     runner: Optional[Callable[..., Any]] = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> Dict[str, Any]:
-    """真实执行 ``cmd`` 并把结果写入 ``.harness/ledger/evidence/<id>/record.json``。"""
+    """真实执行 ``cmd`` 并把结果与产物检测写入 ``.harness/ledger/evidence/<id>/record.json``。"""
     root_path = Path(root).resolve()
     cwd = str(root_path)
     exit_code: Optional[int] = None
@@ -197,6 +267,11 @@ def add_evidence(
         error = "{}: {}".format(exc.__class__.__name__, exc)
         stderr = "[ahac] exception: " + error
 
+    artifact_records = [
+        _inspect_artifact(root_path, raw)
+        for raw in _normalize_artifacts(artifacts)
+    ]
+
     now = datetime.now().astimezone()
     safe_tag = _safe_tag(tag)
     evidence_root = root_path / EVIDENCE_REL
@@ -215,6 +290,8 @@ def add_evidence(
         "stderr_head": stderr[:HEAD_CHARS],
         "stdout_sha256": hashlib.sha256(stdout.encode("utf-8")).hexdigest(),
         "stderr_sha256": hashlib.sha256(stderr.encode("utf-8")).hexdigest(),
+        "artifacts": artifact_records,
+        "artifact_found": any(item["exists"] for item in artifact_records),
     }
     if error:
         record["error"] = error
@@ -240,6 +317,25 @@ def format_record(record: Dict[str, Any], root: Path) -> str:
         ),
         "记录文件: {}".format(evidence_path),
     ]
+    artifacts = record.get("artifacts") or []
+    if artifacts:
+        lines.append("产物（检测到产物: {}）:".format(bool(record.get("artifact_found"))))
+        for item in artifacts:
+            if not isinstance(item, dict):
+                continue
+            detail = "存在" if item.get("exists") else "缺失"
+            if item.get("note"):
+                detail += "（{}）".format(item["note"])
+            extra = ""
+            if item.get("kind"):
+                extra += " {}".format(item["kind"])
+            if item.get("size") is not None:
+                extra += " {}字节".format(item["size"])
+            if item.get("sha256"):
+                extra += " sha256={}".format(item["sha256"])
+            lines.append("  - {}: {}{}".format(item.get("path"), detail, extra))
+    else:
+        lines.append("产物: 无（artifact_found=false）")
     if record.get("error"):
         lines.append("异常: {}".format(record["error"]))
     return "\n".join(lines)
@@ -253,8 +349,8 @@ def run(args: Any) -> int:
     root_path = Path(root).resolve()
     action = getattr(args, "action", None)
     if action is None:
-        print("ahac evidence add --cmd <命令> [--tag <标签>] [--json]")
-        print("  真实执行命令并把 exit_code、输出摘要与 sha256 落盘到 {}<id>/record.json".format(EVIDENCE_REL))
+        print("ahac evidence add --cmd <命令> [--tag <标签>] [--artifact <产物路径> ...] [--json]")
+        print("  真实执行命令并把 exit_code、输出摘要、sha256 与产物检测（exists/kind/size/sha256）落盘到 {}<id>/record.json".format(EVIDENCE_REL))
         return 0
     if action != "add":
         print("ahac evidence: 未知动作 {}（仅支持 add）".format(action), file=sys.stderr)
@@ -264,7 +360,13 @@ def run(args: Any) -> int:
         print("ahac evidence add: 缺少 --cmd <命令>", file=sys.stderr)
         return 2
     tag = getattr(args, "tag", None) or "cmd"
-    record = add_evidence(root_path, cmd, tag, timeout=getattr(args, "timeout", DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT)
+    record = add_evidence(
+        root_path,
+        cmd,
+        tag,
+        artifacts=getattr(args, "artifacts", None),
+        timeout=getattr(args, "timeout", DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT,
+    )
     if getattr(args, "json", False):
         print(json.dumps(record, ensure_ascii=False, indent=2))
     else:

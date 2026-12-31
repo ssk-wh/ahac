@@ -51,9 +51,9 @@ created: 2026-12-30
 （根因与修复方案、取舍）
 
 ## 任务
-- [ ] 复现并留证据
+- [ ] 复现并留证据（执行复现命令并 `ahac evidence add`，验收：证据 exit_code 符合预期）
 - [ ] 定位根因并修复
-- [ ] 修复后验证
+- [ ] 修复后验证（执行验证命令并留证据 id 或同名附件目录文件）
 
 ## 验证
 （验证方式与真实验证记录，见下）
@@ -70,6 +70,9 @@ created: 2026-12-30
 - frontmatter **仅允许** `type` / `status` / `priority` / `created` 四字段，缺一不可、不得加未知字段（模板里的行内 `#` 指引注释允许）：`type` ∈ `bug|feature|chore|docs`；`status` ∈ `draft|in_progress|needs-manual-verify|done|checked|aborted`；`priority` ∈ `P0|P1|P2`；`created` 为真实日期 `YYYY-MM-DD`（`type: bug` 时 `done`/`checked` 还需验证记录；`checked` 任意 type 还需固化校验证据）。
 - H1 标题位于 frontmatter 之后、章节之前；章节固定且顺序固定：`背景` → `目标` → `设计` → `任务` → `验证` → `当前状态 / 下一步` → `进展`（`当前状态/下一步` 无空格等价）；不得出现未知章节或重复章节。
 - `任务` 章节至少一个复选项，非空行必须是复选项 `- [ ] 内容` 或 `- [x] 内容`（大写 `- [X]` 亦可；缩进续行允许）。
+- **任务必须可执行、可验收**：每条「任务」写明执行命令/验证方式与证据要求；勾选 `- [x]` 前必须有实际执行证据（对应 `evidence id` 或同名附件目录中的文件）。**「有构建脚本 / 能力清单里列出了命令 / 识别到能力」不算完成**，必须真实执行并成功、检测到产物，才可在验证章节引用并勾选。
+- **跨平台需求按端拆任务**：标题/`背景`/`目标`/`验证` 命中跨平台需求（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，`任务` 复选项必须按端拆成独立任务：至少一条 Windows 端任务 + 一条 Linux 端任务（如 `- [ ] 在 Windows 实机构建并留产物证据`、`- [ ] 在 Linux 实机/CI 构建并留产物证据`）；同一行同时写两端不算拆分。校验器缺失时报告 `跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）`。
+- 跨平台待办某端未实际执行时，该端任务保持 `- [ ]` 未勾选，整条待办状态必须为 `needs-manual-verify`（写明未验证端与复验步骤），不得置 `done`/`checked`、不得归档；`done`/`checked` 下仍有未勾选的分端任务会被 `ahac plans check` 拒绝。
 - `进展` 章节至少一条记录，每条**顶格**以 `- YYYY-MM-DD HH:MM:SS ` 开头（时间戳须为真实日期时间，如 `- 2026-12-30 10:05:12 已复现，见证据 ...`）；缩进续行、注释行 `<!-- ... -->` 与围栏代码块除外。
 - `status: done`/`checked` 的 `type: bug` 待办必须有真实验证记录（见第 4 节），否则校验失败；`status: checked` 的任意 type 待办还必须固化校验证据且不得引用临时目录（见第 4、5 节），否则校验失败并拒绝归档。
 
@@ -77,7 +80,7 @@ created: 2026-12-30
 
 ## 2. 实时更新
 
-- 每完成一步立刻勾选 `任务`（`- [x]`）。
+- 每完成一步立刻勾选 `任务`（`- [x]`）；勾选前必须已有实际执行证据（证据 id 或同名附件目录文件），仅有脚本/命令清单/能力识别不算完成。
 - 每个关键动作立刻在 `进展` 追加一行 `- YYYY-MM-DD HH:MM:SS 内容`（顶格 `- ` 开头，时间取**系统真实时间**，不手写估算时间）。
 - `当前状态 / 下一步` 始终反映此刻，保证任意时刻中断都能只读文档继续。
 - 改完可跑 `ahac plans check <file>` 校验固定格式（字段/章节/复选项/进展行）。
@@ -89,9 +92,12 @@ created: 2026-12-30
 ```bash
 python .harness/scripts/ahac.py evidence add --cmd "<复现/验证命令>" --tag before-fail [--timeout 60] [--json]
 python .harness/scripts/ahac.py evidence add --cmd "<修复后验证命令>" --tag after-pass [--json]
+# 构建类验收：真实执行构建命令并检测产物（--artifact 可重复指定）
+python .harness/scripts/ahac.py evidence add --cmd "<构建命令>" --tag build-win --artifact "<产物路径>" [--json]
 ```
 
-- 证据 id 形如 `<YYYYMMDDHHMMSS>-<safe_tag>`，落在 `.harness/ledger/evidence/<id>/record.json`：含 `cmd`、`cwd`、`platform`（归一化 windows/linux/macos）、`platform_raw`、`exit_code`、`stdout_head`/`stderr_head`（≤2000 字符）、全量 `stdout_sha256`/`stderr_sha256`、`ts`，超时/异常时 `exit_code` 为 null 并写 `error`（如 `timeout after 60s`）。执行器关闭 stdin（防交互命令挂起）并在超时后杀整个进程树。
+- 证据 id 形如 `<YYYYMMDDHHMMSS>-<safe_tag>`，落在 `.harness/ledger/evidence/<id>/record.json`：含 `cmd`、`cwd`、`platform`（归一化 windows/linux/macos）、`platform_raw`、`exit_code`、`stdout_head`/`stderr_head`（≤2000 字符）、全量 `stdout_sha256`/`stderr_sha256`、`ts`、`artifacts`、`artifact_found`，超时/异常时 `exit_code` 为 null 并写 `error`（如 `timeout after 60s`）。执行器关闭 stdin（防交互命令挂起）并在超时后杀整个进程树。
+- `--artifact <路径>` 可重复：相对路径相对项目根解析，仅项目根内路径参与检测（根外路径记 `exists: false` 并带 `note`）；每条产物记 `{path, exists, kind: file|dir|null, size, sha256}`（目录 size/sha256 为 null；存在即算检测到，0 字节文件也算存在），`artifact_found` 为任一产物存在；未指定产物时 `artifacts: []`、`artifact_found: false`。
 - 证据由命令真实执行产生；不得手写「已验证」或伪造 exit code / 输出摘要。
 - 需要人工查看的截图/录屏/日志放与待办同名目录 `plans/<待办文件名去 .md>/`（如 `plans/20261230-启动崩溃/01-报错截图.png`），在待办中用相对路径引用。
 
@@ -113,19 +119,28 @@ python .harness/scripts/ahac.py evidence add --cmd "<修复后验证命令>" --t
 
 无法实测（缺环境/硬件/需人工确认）：`status` 置 `needs-manual-verify`（设计 §5.9），并在 `验证` / `当前状态 / 下一步` 写明未验证原因与复验步骤；**不得**标 `verified`、`done` 或 `checked`，`plans archive` 也不会归档该状态（留在 `plans/` 顶层待人工复验）；严禁无证据写「已验证」。
 
-### 4.1 跨平台需求验收（双端 / 跨平台）
+### 4.1 构建类验收（构建 / 编译）
 
-- 标题、`背景`、`目标` 或 `验证` 命中跨平台需求（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，**两端必须各自在真实机器/CI 上构建/验证并各自留下持久证据**：每端用 `ahac evidence add` 执行真实命令，证据 record 自带 `platform`（Windows 端 `windows`、Linux 端 `linux`），`验证` 章节引用两端证据 id。
-- **本机缺另一端环境时**：待办状态必须是 `needs-manual-verify`，在 `验证` / `当前状态 / 下一步` 写明未验证端（如 `Linux 端未实测`）与具体复验步骤（在目标平台/CI 执行什么命令、把证据 id 回填到验证章节）；**不得**标 `checked` 或归档，`plans check` / `plans archive` 也会拒绝。
+标题/`背景`/`目标`/`任务`/`验证` 提及 `构建`/`build`/`编译`/`compile` 的待办视为构建类验收，**`status: checked` 前必须满足**：
+
+- 「验证」章节写明**构建脚本或明确构建命令 + 真实构建环境 + 期望产物路径**；
+- 在真实构建环境实际执行构建命令并留证据：`ahac evidence add --cmd "<构建命令>" --tag <标签> --artifact <产物路径>`，证据 record 必须 `exit_code == 0` **且** `artifact_found == true`（或 `artifacts[]` 中有 `exists: true` 的产物）；
+- **「有构建脚本」「能力清单里列出了命令」「识别到能力」「`capabilities --verify` 跑过」「exit_code=0 但没有检测到产物」都不算验收通过**；`plans check` 对不满足的 `checked` 待办报 `构建验收需要证据：真实构建成功（exit_code=0）且检测到构建产物（evidence add --artifact <产物路径>）；仅有构建脚本/命令清单或 exit 0 无产物不算通过` 并拒绝归档；
+- 跨平台构建类待办须 **Windows 与 Linux 两端各自** 有 `exit_code=0` 且检测到产物的证据（`platform` 匹配、缺一端即报 `跨平台构建验收需要 Windows 与 Linux 两端各自真实构建成功...；缺少：<端> 端...`）；文本仅提 macOS 时要求至少两个不同平台各自满足。
+
+### 4.2 跨平台需求验收（双端 / 跨平台）
+
+- 标题、`背景`、`目标` 或 `验证` 命中跨平台需求（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，**任务必须按端拆分**（见第 1 节）、**两端必须各自在真实机器/CI 上构建/验证并各自留下持久证据**：每端用 `ahac evidence add` 执行真实命令，证据 record 自带 `platform`（Windows 端 `windows`、Linux 端 `linux`），`验证` 章节引用两端证据 id；构建类还需各自 `--artifact` 产物（见 4.1）。
+- **本机缺另一端环境时**：该端任务保持 `- [ ]` 未勾选，待办状态必须是 `needs-manual-verify`，在 `验证` / `当前状态 / 下一步` 写明未验证端（如 `Linux 端未实测`）与具体复验步骤（在目标平台/CI 执行什么命令、把证据 id 回填到验证章节）；**不得**标 `done`/`checked` 或归档，`plans check` / `plans archive` 也会拒绝。
 - **技能/能力清单里列出两端命令只说明「已识别」，不等于「已实测」**：`capabilities --verify` 只实测当前主机（另一端变体保持 `untested`、条目为 `partial`），不能据此把双端构建标 `checked` 或声称「双端构建支持」。未实测端必须在对应平台实机/CI 重跑 `--verify` 或 `evidence add` 并留证据。
-- 强制校验：跨平台待办 `status: checked` 时，`ahac plans check` 要求 `验证` 章节引用的已落盘证据记录至少含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能替代另一端。
+- 强制校验：跨平台待办 `status: done`/`checked` 时，`ahac plans check` 要求 `验证` 章节引用的已落盘证据记录至少含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）`（done 对应报 `done`）并拒绝归档。旧证据记录无 `platform` 视为未知，不能替代另一端。
 
 ## 5. 置状态并自动归档
 
 - 状态流转：`draft` → `in_progress` → `done`（完成，留在 `plans/` 等待校验，**不直接归档**）→ `checked`（已校验通过，固化校验证据到持久位置后归档）→ 自动归档。
 - 问题修复完成：`status: done`（须通过 `ahac plans check`），等待校验，不归档。
-- 校验通过：`status: checked` 并在 `验证` 章节固化校验证据（已落盘证据 record 或同名附件目录持久文件，禁止临时目录路径）。
-- 无法实测：`status: needs-manual-verify`，写明未验证原因与复验步骤；不归档、留在 `plans/` 顶层，人工复验通过后再改 `checked` 并固化证据归档。
+- 校验通过：`status: checked` 并在 `验证` 章节固化校验证据（已落盘证据 record 或同名附件目录持久文件，禁止临时目录路径）；构建类还须 `exit_code=0` 且有产物检测证据（跨平台两端各自），否则拒绝 `checked` 与归档。
+- 无法实测：`status: needs-manual-verify`，写明未验证端/未验证原因与复验步骤；跨平台某端未执行时该端任务保持 `- [ ]`，不归档、留在 `plans/` 顶层，人工复验通过后再改 `checked` 并固化证据归档。
 - 中止：`status: aborted`，并在文档写明中止原因（不产出经验，除非原因本身可复用）。
 
 ```bash

@@ -13,7 +13,15 @@
   - ``type: bug`` 且 ``status`` 为 done/checked 须有真实验证记录（证据引用、用户验证轮次/表格，
     或验证章节提及同名附件目录中的媒体文件）；``status: checked``（已校验通过，任意 type）
     还必须固化校验证据：验证章节引用已落盘证据 record.json 或同名附件目录中存在的持久文件，
-    且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据。返回问题列表，空=通过。
+    且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据；
+  - 跨平台待办（标题/背景/目标/验证命中跨平台需求）：``任务`` 复选项必须按端拆分，至少一条
+    Windows 端任务与一条 Linux 端任务（文本仅提 macOS 时至少两条不同平台任务），否则报
+    ``跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）``；跨平台 done/checked
+    不得仍有未勾选的分端任务，且须两端各自持久证据（旧证据无 platform 视为未知）；
+  - 构建类验收（标题/背景/目标/任务/验证提及 构建/build/编译/compile）：``status: checked``
+    时引用的已落盘证据记录至少一条满足 ``exit_code == 0`` 且检测到构建产物
+    （``artifact_found`` / ``artifacts[].exists``）；跨平台构建类待办须 Windows 与 Linux
+    两端各自满足（仅构建脚本、能力清单列出命令或 exit 0 无产物都不算通过）。返回问题列表，空=通过。
   ``needs-manual-verify``（无法实测、待人工复验）仅校验格式，不要求验证记录；``done`` 表示完成、
   留在 ``plans/`` 等待校验，不自动归档。
 - ``archive(root, dry_run=False) -> dict``：遍历 `plans/*.md`，仅 `status` 为 checked/aborted 的
@@ -83,6 +91,17 @@ WINDOWS_MENTION_RE = re.compile(r"(?i)(?<![a-z0-9])(?:windows|win32|win)(?![a-z0
 LINUX_MENTION_RE = re.compile(r"(?i)(?<![a-z0-9])(?:linux|ubuntu|uos|kylin)(?![a-z0-9])")
 MACOS_MENTION_RE = re.compile(r"(?i)(?<![a-z0-9])(?:macos|osx|darwin|mac)(?![a-z0-9])")
 CROSS_PLATFORM_PLATFORMS = ("windows", "linux", "macos")
+PLATFORM_LABELS = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
+# 构建类验收识别：构建 / build（整词） / 编译 / compile
+BUILD_KEYWORD_RE = re.compile(
+    r"(构建|(?<![a-z])build(?![a-z])|编译|compile)", re.IGNORECASE
+)
+TASK_CONTENT_RE = re.compile(r"^-\s+\[([ xX])\]\s*(.*)$")
+BUILD_ACCEPTANCE_PROBLEM = (
+    "构建验收需要证据：真实构建成功（exit_code=0）且检测到构建产物"
+    "（evidence add --artifact <产物路径>）；仅有构建脚本/命令清单或 exit 0 无产物不算通过"
+)
+CROSS_TASK_SPLIT_PROBLEM = "跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）"
 
 
 # ---------------------------------------------------------------------------
@@ -353,6 +372,158 @@ def _check_tasks(tasks_body: str) -> List[str]:
     return problems
 
 
+def _task_checkbox_lines(tasks_body: str) -> List[Tuple[str, bool]]:
+    """提取任务章节复选项 (内容, 是否勾选)，忽略围栏代码块与单行注释。"""
+    items: List[Tuple[str, bool]] = []
+    in_fence = False
+    for raw_line in tasks_body.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped:
+            continue
+        if stripped.startswith("<!--") and stripped.endswith("-->"):
+            continue
+        match = TASK_CONTENT_RE.match(stripped)
+        if match:
+            items.append((match.group(2).strip(), match.group(1) in ("x", "X")))
+    return items
+
+
+def _text_platforms(text: str) -> List[str]:
+    hits: List[str] = []
+    if WINDOWS_MENTION_RE.search(text):
+        hits.append("windows")
+    if LINUX_MENTION_RE.search(text):
+        hits.append("linux")
+    if MACOS_MENTION_RE.search(text):
+        hits.append("macos")
+    return hits
+
+
+def _check_cross_platform_task_split(
+    tasks_body: str, required: List[str]
+) -> List[str]:
+    """跨平台待办的任务需按端拆分：至少两条不同任务行分别匹配所需平台。"""
+    items = _task_checkbox_lines(tasks_body)
+    lines = [(_text_platforms(content), content) for content, _ in items]
+    if required == ["two-distinct"]:
+        for i in range(len(lines)):
+            for j in range(i + 1, len(lines)):
+                if len(set(lines[i][0]) | set(lines[j][0])) >= 2:
+                    return []
+        return [CROSS_TASK_SPLIT_PROBLEM]
+    win_lines = [i for i, (hits, _) in enumerate(lines) if "windows" in hits]
+    linux_lines = [i for i, (hits, _) in enumerate(lines) if "linux" in hits]
+    if any(i != j for i in win_lines for j in linux_lines):
+        return []
+    return [CROSS_TASK_SPLIT_PROBLEM]
+
+
+def _unchecked_platform_tasks(
+    tasks_body: str, required: List[str]
+) -> List[str]:
+    """跨平台 done/checked 下仍未勾选的分端任务行。"""
+    allowed = ["windows", "linux"] if required != ["two-distinct"] else list(
+        CROSS_PLATFORM_PLATFORMS
+    )
+    unchecked: List[str] = []
+    for content, checked in _task_checkbox_lines(tasks_body):
+        if checked:
+            continue
+        hits = _text_platforms(content)
+        if any(platform in allowed for platform in hits):
+            unchecked.append(content)
+    return unchecked
+
+
+def _record_exit_ok(record: Dict[str, Any]) -> bool:
+    value = record.get("exit_code")
+    return isinstance(value, int) and not isinstance(value, bool) and value == 0
+
+
+def _record_artifact_found(record: Dict[str, Any]) -> bool:
+    artifacts = record.get("artifacts")
+    if isinstance(artifacts, list) and any(
+        isinstance(item, dict) and item.get("exists") is True for item in artifacts
+    ):
+        return True
+    return record.get("artifact_found") is True
+
+
+def _build_accept_record(record: Dict[str, Any]) -> bool:
+    """构建类验收是否满足：真实 exit_code=0 且检测到构建产物。"""
+    return _record_exit_ok(record) and _record_artifact_found(record)
+
+
+def _check_platform_evidence(
+    records: List[Dict[str, Any]], required: List[str], status_label: str
+) -> List[str]:
+    platforms: List[str] = []
+    for record in records:
+        plat = _evidence_record_platform(record)
+        if plat and plat not in platforms:
+            platforms.append(plat)
+    found_text = "、".join(platforms) or "无"
+    if required == ["two-distinct"]:
+        if len(platforms) < 2:
+            return [
+                "跨平台待办 {} 需要至少两个不同平台的持久证据（已发现平台：{}）".format(
+                    status_label, found_text
+                )
+            ]
+        return []
+    missing = [p for p in required if p not in platforms]
+    if missing:
+        return [
+            "跨平台待办 {} 需要 Windows 与 Linux 各自持久证据（已发现平台：{}）".format(
+                status_label, found_text
+            )
+        ]
+    return []
+
+
+def _check_cross_platform_build(
+    records: List[Dict[str, Any]], required: List[str]
+) -> List[str]:
+    """跨平台构建类 checked：Windows 与 Linux 两端各自需 exit_code=0 且有构建产物。"""
+    if required == ["two-distinct"]:
+        found: List[str] = []
+        for record in records:
+            plat = _evidence_record_platform(record)
+            if plat and _build_accept_record(record) and plat not in found:
+                found.append(plat)
+        if len(found) < 2:
+            return [
+                "跨平台构建验收需要至少两个不同平台各自真实构建成功（exit_code=0）且检测到构建产物"
+                "（evidence add --artifact <产物路径>）（已满足平台：{}）".format(
+                    "、".join(found) or "无"
+                )
+            ]
+        return []
+    missing: List[str] = []
+    for platform in required:
+        if not any(
+            _evidence_record_platform(record) == platform
+            and _build_accept_record(record)
+            for record in records
+        ):
+            missing.append(platform)
+    if missing:
+        detail = "、".join(
+            "{} 端（platform={}、exit_code=0、artifact_found=true）".format(
+                PLATFORM_LABELS.get(p, p), p
+            )
+            for p in missing
+        )
+        return [
+            "跨平台构建验收需要 Windows 与 Linux 两端各自真实构建成功（exit_code=0）且检测到构建产物"
+            "（evidence add --artifact <产物路径>）；缺少：{}".format(detail)
+        ]
+    return []
+
+
 def _check_progress(progress_body: str) -> List[str]:
     """进展章节：至少一条，每条顶格 ``- YYYY-MM-DD HH:MM:SS `` 开头（真实日期时间）。"""
     problems: List[str] = []
@@ -583,13 +754,39 @@ def check(root: Any, path: Any) -> List[str]:
     section_problems, bodies = _check_sections(title_ok, raw_sections)
     problems.extend(section_problems)
 
+    title_text = _body_title(body_lines)
+    cross_text = "\n".join(
+        [
+            title_text,
+            bodies.get("背景", ""),
+            bodies.get("目标", ""),
+            bodies.get("验证", ""),
+        ]
+    )
+    required = _cross_platform_requirement(cross_text)
+
     if "任务" in bodies:
         problems.extend(_check_tasks(bodies["任务"]))
+        if required:
+            problems.extend(
+                _check_cross_platform_task_split(bodies["任务"], required)
+            )
     if "进展" in bodies:
         problems.extend(_check_progress(bodies["进展"]))
 
     doc_type = ((meta or {}).get("type") or "").strip().lower()
     status = ((meta or {}).get("status") or "").strip().lower()
+
+    if required and status in ("done", "checked") and "任务" in bodies:
+        unchecked = _unchecked_platform_tasks(bodies["任务"], required)
+        if unchecked:
+            problems.append(
+                "跨平台待办状态为 {} 但分端任务仍未勾选（{}）；未实测端任务保持 `- [ ]` 时"
+                "整条待办应为 needs-manual-verify，不得 done/checked".format(
+                    status, "、".join(item[:60] for item in unchecked)
+                )
+            )
+
     if "验证" in bodies:
         verify_body = bodies["验证"]
         if status == "checked":
@@ -605,39 +802,32 @@ def check(root: Any, path: Any) -> List[str]:
                     "缺少固化校验证据（checked 待办需在「验证」章节引用已落盘证据 id "
                     "或同名附件目录 plans/<同名>/ 中的持久文件；仅文字声明或临时目录不算）"
                 )
-            # 跨平台需求：checked 需 Windows 与 Linux（或两个不同平台）各自持久证据
-            cross_text = "\n".join(
+            records = _referenced_evidence_records(root_path, verify_body)
+            build_text = "\n".join(
                 [
-                    _body_title(body_lines),
+                    title_text,
                     bodies.get("背景", ""),
                     bodies.get("目标", ""),
+                    bodies.get("任务", ""),
                     verify_body,
                 ]
             )
-            required = _cross_platform_requirement(cross_text)
+            build_related = bool(BUILD_KEYWORD_RE.search(build_text))
             if required:
-                records = _referenced_evidence_records(root_path, verify_body)
-                platforms: List[str] = []
-                for record in records:
-                    plat = _evidence_record_platform(record)
-                    if plat and plat not in platforms:
-                        platforms.append(plat)
-                found_text = "、".join(platforms) or "无"
-                if required == ["two-distinct"]:
-                    if len(platforms) < 2:
-                        problems.append(
-                            "跨平台待办 checked 需要至少两个不同平台的持久证据（已发现平台：{}）".format(
-                                found_text
-                            )
-                        )
-                else:
-                    missing = [p for p in required if p not in platforms]
-                    if missing:
-                        problems.append(
-                            "跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：{}）".format(
-                                found_text
-                            )
-                        )
+                problems.extend(
+                    _check_platform_evidence(records, required, "checked")
+                )
+                if build_related:
+                    problems.extend(
+                        _check_cross_platform_build(records, required)
+                    )
+            elif build_related and not any(
+                _build_accept_record(record) for record in records
+            ):
+                problems.append(BUILD_ACCEPTANCE_PROBLEM)
+        elif status == "done" and required:
+            records = _referenced_evidence_records(root_path, verify_body)
+            problems.extend(_check_platform_evidence(records, required, "done"))
         if (
             doc_type == "bug"
             and status in ("done", "checked")

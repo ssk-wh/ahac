@@ -104,6 +104,13 @@ def build_parser() -> argparse.ArgumentParser:
             )
             sp.add_argument("--cmd", default=None, help="要真实执行的命令字符串")
             sp.add_argument("--tag", default="cmd", help="证据标签（用于证据 id）")
+            sp.add_argument(
+                "--artifact",
+                dest="artifacts",
+                action="append",
+                default=None,
+                help="构建/验证产物路径（可重复指定；相对路径相对项目根，记录 exists/kind/size/sha256）",
+            )
             sp.add_argument("--timeout", type=int, default=60, help="命令超时秒数（默认 60）")
         elif name == "plans":
             sp.add_argument(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -191,6 +192,76 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(len(calls), 1, "TypeError 不应触发重复执行")
             self.assertIsNone(rec["exit_code"])
             self.assertIn("TypeError", rec.get("error", ""))
+
+
+    def test_evidence_artifacts_record_exists_kind_size_sha256(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            artifact = root / "dist" / "app.bin"
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_bytes(b"hello-bin")
+            outside = Path(tmp) / "outside.bin"
+            outside.write_bytes(b"x")
+            rec = evidence.add_evidence(
+                root,
+                py_cmd("print('ok')"),
+                "build",
+                artifacts=["dist/app.bin", "dist/missing.bin", "dist", "../outside.bin"],
+            )
+            self.assertEqual(rec["exit_code"], 0)
+            self.assertTrue(rec["artifact_found"])
+            items = rec["artifacts"]
+            self.assertEqual(len(items), 4)
+            self.assertEqual(items[0]["path"], "dist/app.bin")
+            self.assertTrue(items[0]["exists"])
+            self.assertEqual(items[0]["kind"], "file")
+            self.assertEqual(items[0]["size"], len(b"hello-bin"))
+            self.assertEqual(
+                items[0]["sha256"], hashlib.sha256(b"hello-bin").hexdigest()
+            )
+            self.assertFalse(items[1]["exists"])
+            self.assertIsNone(items[1]["kind"])
+            self.assertIsNone(items[1]["size"])
+            self.assertIsNone(items[1]["sha256"])
+            self.assertTrue(items[2]["exists"])
+            self.assertEqual(items[2]["kind"], "dir")
+            self.assertIsNone(items[2]["size"])
+            self.assertIsNone(items[2]["sha256"])
+            self.assertFalse(items[3]["exists"], "项目根之外的路径不视为产物")
+            self.assertTrue(items[3].get("note"))
+            on_disk = json.loads(
+                (root / EVIDENCE_REL / rec["id"] / "record.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(on_disk, rec)
+            self.assertEqual(rec["platform"], evidence.current_platform())
+
+            # 单个字符串产物也接受
+            single = evidence.add_evidence(
+                root, py_cmd("print(1)"), "single", artifacts="dist/app.bin"
+            )
+            self.assertTrue(single["artifact_found"])
+            self.assertEqual(len(single["artifacts"]), 1)
+
+            # 未指定产物 → 空列表 + artifact_found=false
+            none_rec = evidence.add_evidence(root, py_cmd("print(1)"), "none")
+            self.assertEqual(none_rec["artifacts"], [])
+            self.assertFalse(none_rec["artifact_found"])
+
+            # 全部缺失 → artifact_found=false（即使 exit_code=0）
+            miss = evidence.add_evidence(
+                root, py_cmd("print(1)"), "miss", artifacts=["dist/nope.bin"]
+            )
+            self.assertEqual(miss["exit_code"], 0)
+            self.assertFalse(miss["artifact_found"])
+
+            # 0 字节文件存在也算检测到
+            write_text(root / "dist" / "empty.txt", "")
+            zero = evidence.add_evidence(
+                root, py_cmd("print(1)"), "zero", artifacts=["dist/empty.txt"]
+            )
+            self.assertTrue(zero["artifacts"][0]["exists"])
+            self.assertEqual(zero["artifacts"][0]["size"], 0)
+            self.assertTrue(zero["artifact_found"])
 
 
 class PlansCheckTest(unittest.TestCase):
@@ -571,7 +642,28 @@ class PlansCheckTest(unittest.TestCase):
             ok_path = make_plan(root, stem, ok_doc)
             self.assertEqual(plans_cmd.check(root, ok_path), [])
 
-    def _write_platform_record(self, root: Path, evidence_id: str, platform: str) -> None:
+    def _write_platform_record(
+        self,
+        root: Path,
+        evidence_id: str,
+        platform: str,
+        artifact_rel: str | None = None,
+        exit_code: int = 0,
+    ) -> None:
+        artifacts = []
+        if artifact_rel:
+            target = root / artifact_rel
+            write_text(target, "artifact-{}-{}".format(platform, evidence_id))
+            data = target.read_bytes()
+            artifacts.append(
+                {
+                    "path": artifact_rel,
+                    "exists": True,
+                    "kind": "file",
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
         write_text(
             root / EVIDENCE_REL / evidence_id / "record.json",
             json.dumps(
@@ -581,11 +673,13 @@ class PlansCheckTest(unittest.TestCase):
                     "cmd": "build",
                     "cwd": str(root.resolve()),
                     "platform": platform,
-                    "exit_code": 0,
+                    "exit_code": exit_code,
                     "stdout_head": "ok",
                     "stderr_head": "",
                     "stdout_sha256": "0" * 64,
                     "stderr_sha256": "0" * 64,
+                    "artifacts": artifacts,
+                    "artifact_found": any(a["exists"] for a in artifacts),
                 },
                 ensure_ascii=False,
             ),
@@ -613,8 +707,15 @@ class PlansCheckTest(unittest.TestCase):
             root = make_project(Path(tmp) / "proj")
             host = evidence.current_platform()
             other = "linux" if host == "windows" else "windows"
-            # 当前主机证据（真实落盘）
-            rec_host = evidence.add_evidence(root, py_cmd("print('ok')"), "cross-host")
+            win_artifact = "dist/win/app.exe"
+            linux_artifact = "dist/linux/app"
+            write_text(root / win_artifact, "win-bin")
+            write_text(root / linux_artifact, "linux-bin")
+            host_artifact = win_artifact if host == "windows" else linux_artifact
+            # 当前主机证据（真实落盘，含构建产物）
+            rec_host = evidence.add_evidence(
+                root, py_cmd("print('ok')"), "cross-host", artifacts=[host_artifact]
+            )
             self.assertEqual(rec_host["platform"], host)
             win_id = (
                 rec_host["id"]
@@ -627,9 +728,17 @@ class PlansCheckTest(unittest.TestCase):
                 else "20261230120002-cross-linux"
             )
             if host != "windows":
-                self._write_platform_record(root, win_id, "windows")
+                self._write_platform_record(
+                    root, win_id, "windows", artifact_rel=win_artifact
+                )
             if host != "linux":
-                self._write_platform_record(root, linux_id, "linux")
+                self._write_platform_record(
+                    root, linux_id, "linux", artifact_rel=linux_artifact
+                )
+            cross_tasks = (
+                "- [x] 在 Windows 实机构建并留产物证据\n"
+                "- [x] 在 Linux 实机/CI 构建并留产物证据"
+            )
 
             stem_one = "20261230-cross-only-host"
             doc_one = make_doc(
@@ -637,6 +746,7 @@ class PlansCheckTest(unittest.TestCase):
                 status="checked",
                 title="双端构建能力验证",
                 background="Windows 与 Linux 双端都需要构建",
+                tasks=cross_tasks,
                 verify="当前主机实测，证据 id: {}".format(rec_host["id"]),
             )
             path_one = make_plan(root, stem_one, doc_one)
@@ -644,6 +754,10 @@ class PlansCheckTest(unittest.TestCase):
             joined = "\n".join(problems)
             self.assertIn("跨平台待办 checked 需要 Windows 与 Linux 各自持久证据", joined)
             self.assertIn("已发现平台：{}".format(host), joined)
+            self.assertIn("跨平台构建验收", joined)
+            self.assertIn(
+                "Linux 端" if other == "linux" else "Windows 端", joined
+            )
             # archive 拒绝归档
             archived = plans_cmd.archive(root, dry_run=True)
             refused_paths = [item["path"] for item in archived["refused"]]
@@ -653,13 +767,14 @@ class PlansCheckTest(unittest.TestCase):
                 [item["src"] for item in archived["archived"]],
             )
 
-            # 双端证据齐备后通过
+            # 双端构建成功且各有产物证据 → 通过
             stem_two = "20261230-cross-both"
             doc_two = make_doc(
                 type_="feature",
                 status="checked",
                 title="双端构建能力验证",
                 background="Windows 与 Linux 双端都需要构建",
+                tasks=cross_tasks,
                 verify="Windows 证据 id: {}；Linux 证据 id: {}".format(
                     win_id, linux_id
                 ),
@@ -687,6 +802,7 @@ class PlansCheckTest(unittest.TestCase):
                 type_="feature",
                 status="checked",
                 title="跨平台构建",
+                tasks=cross_tasks,
                 verify="证据 id: {} 与 {}".format(rec_host["id"], legacy_id),
             )
             path_three = make_plan(root, stem_three, doc_three)
@@ -696,7 +812,7 @@ class PlansCheckTest(unittest.TestCase):
                 problems_three,
             )
 
-            # 非跨平台待办不受影响（仅当前主机证据即可）
+            # 非跨平台待办不受影响（仅当前主机证据即可，非构建类无需产物）
             stem_plain = "20261230-plain-checked"
             doc_plain = make_doc(
                 type_="feature",
@@ -707,6 +823,300 @@ class PlansCheckTest(unittest.TestCase):
             path_plain = make_plan(root, stem_plain, doc_plain)
             self.assertEqual(plans_cmd.check(root, path_plain), [])
             self.assertNotEqual(other, host)
+
+    def test_cross_platform_tasks_need_per_platform_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            # 跨平台但任务未按端拆分 → 拒绝（与状态无关）
+            doc_bad = make_doc(
+                status="in_progress",
+                title="双端构建支持",
+                background="需要支持 Windows 与 Linux 双端",
+                tasks="- [ ] 在双端构建并验证",
+            )
+            problems = plans_cmd.check(
+                root, make_plan(root, "20261230-cross-unsplit", doc_bad)
+            )
+            self.assertIn(
+                "跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）",
+                problems,
+            )
+            # 同一行同时写两端不算拆分
+            doc_same = make_doc(
+                status="in_progress",
+                title="双端构建支持",
+                tasks="- [ ] 在 Windows 与 Linux 双端构建并验证",
+            )
+            problems_same = plans_cmd.check(
+                root, make_plan(root, "20261230-cross-same-line", doc_same)
+            )
+            self.assertTrue(
+                any("按端拆分" in p for p in problems_same), problems_same
+            )
+            # 按端拆分后通过（in_progress 不要求证据）
+            doc_ok = make_doc(
+                status="in_progress",
+                title="双端构建支持",
+                background="需要支持 Windows 与 Linux 双端",
+                tasks=(
+                    "- [ ] 在 Windows 实机构建并留产物证据\n"
+                    "- [ ] 在 Linux 实机/CI 构建并留产物证据"
+                ),
+            )
+            self.assertEqual(
+                plans_cmd.check(
+                    root, make_plan(root, "20261230-cross-split-ok", doc_ok)
+                ),
+                [],
+            )
+            # 单平台待办不受拆分规则影响
+            single = make_doc(
+                status="in_progress", title="普通功能", tasks="- [ ] 任务一"
+            )
+            self.assertEqual(
+                plans_cmd.check(
+                    root, make_plan(root, "20261230-single-ok", single)
+                ),
+                [],
+            )
+
+    def test_cross_platform_done_or_checked_requires_both_platforms_and_checked_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            host = evidence.current_platform()
+            other = "linux" if host == "windows" else "windows"
+            other_label = "Linux" if other == "linux" else "Windows"
+            rec = evidence.add_evidence(root, py_cmd("print('ok')"), "cross-done-host")
+            tasks_partial = (
+                "- [x] {} 端实测\n- [ ] {} 端实测"
+            ).format("Windows" if host == "windows" else "Linux", other_label)
+            # 未勾选另一端 + done → 拒绝并提示 needs-manual-verify
+            doc_done = make_doc(
+                type_="feature",
+                status="done",
+                title="双端功能对齐",
+                background="Windows 与 Linux 双端",
+                tasks=tasks_partial,
+                verify="当前主机证据 id: {}".format(rec["id"]),
+            )
+            problems = plans_cmd.check(
+                root, make_plan(root, "20261230-cross-done-partial", doc_done)
+            )
+            joined = "\n".join(problems)
+            self.assertIn(
+                "跨平台待办 done 需要 Windows 与 Linux 各自持久证据", joined
+            )
+            self.assertTrue(
+                any("needs-manual-verify" in p for p in problems), problems
+            )
+            # 未实测端保持 - [ ] 且状态 needs-manual-verify → 通过
+            doc_manual = make_doc(
+                type_="feature",
+                status="needs-manual-verify",
+                title="双端功能对齐",
+                background="Windows 与 Linux 双端",
+                tasks=tasks_partial,
+                verify="{} 端未实测，待人工复验".format(other_label),
+            )
+            self.assertEqual(
+                plans_cmd.check(
+                    root, make_plan(root, "20261230-cross-manual", doc_manual)
+                ),
+                [],
+            )
+            # 两端均勾选但仅单端证据 + checked → 拒绝
+            doc_checked = make_doc(
+                type_="feature",
+                status="checked",
+                title="双端功能对齐",
+                background="Windows 与 Linux 双端",
+                tasks="- [x] Windows 端实测\n- [x] Linux 端实测",
+                verify="当前主机证据 id: {}".format(rec["id"]),
+            )
+            problems_checked = plans_cmd.check(
+                root, make_plan(root, "20261230-cross-checked-one", doc_checked)
+            )
+            self.assertTrue(
+                any(
+                    "跨平台待办 checked 需要 Windows 与 Linux 各自持久证据" in p
+                    for p in problems_checked
+                ),
+                problems_checked,
+            )
+
+    def test_checked_build_requires_real_build_and_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            artifact_rel = "dist/app.bin"
+            write_text(root / artifact_rel, "built")
+
+            # 1) 仅 exit 0、无产物检测 → 拒绝（有构建脚本/命令清单不算完成）
+            rec_no_art = evidence.add_evidence(
+                root, py_cmd("print('built')"), "build-no-art"
+            )
+            doc1 = make_doc(
+                type_="feature",
+                status="checked",
+                title="Linux 构建验证",
+                tasks="- [x] 构建并验证，留证据",
+                verify="构建成功，证据 id: {}".format(rec_no_art["id"]),
+            )
+            problems1 = plans_cmd.check(
+                root, make_plan(root, "20261230-build-no-art", doc1)
+            )
+            self.assertIn(plans_cmd.BUILD_ACCEPTANCE_PROBLEM, problems1)
+
+            # 2) exit 0 但声明的产物不存在 → 拒绝
+            rec_missing = evidence.add_evidence(
+                root,
+                py_cmd("print('built')"),
+                "build-missing-art",
+                artifacts=["dist/missing.bin"],
+            )
+            doc2 = make_doc(
+                type_="feature",
+                status="checked",
+                title="Linux 构建验证",
+                tasks="- [x] 构建并验证，留证据",
+                verify="构建成功，证据 id: {}".format(rec_missing["id"]),
+            )
+            problems2 = plans_cmd.check(
+                root, make_plan(root, "20261230-build-missing-art", doc2)
+            )
+            self.assertIn(plans_cmd.BUILD_ACCEPTANCE_PROBLEM, problems2)
+
+            # 3) 构建失败（exit != 0）即使检测到产物 → 拒绝
+            rec_fail = evidence.add_evidence(
+                root,
+                py_cmd("import sys; sys.exit(2)"),
+                "build-fail",
+                artifacts=[artifact_rel],
+            )
+            doc3 = make_doc(
+                type_="feature",
+                status="checked",
+                title="Linux 构建验证",
+                tasks="- [x] 构建并验证，留证据",
+                verify="构建命令，证据 id: {}".format(rec_fail["id"]),
+            )
+            problems3 = plans_cmd.check(
+                root, make_plan(root, "20261230-build-fail", doc3)
+            )
+            self.assertIn(plans_cmd.BUILD_ACCEPTANCE_PROBLEM, problems3)
+
+            # 4) exit 0 + 产物存在 → 通过并可归档
+            rec_ok = evidence.add_evidence(
+                root,
+                py_cmd("print('built')"),
+                "build-ok",
+                artifacts=[artifact_rel],
+            )
+            self.assertEqual(rec_ok["exit_code"], 0)
+            self.assertTrue(rec_ok["artifact_found"])
+            doc4 = make_doc(
+                type_="feature",
+                status="checked",
+                title="Linux 构建验证",
+                tasks="- [x] 构建并验证，留证据",
+                verify="构建成功并检测到产物，证据 id: {}".format(rec_ok["id"]),
+                progress="- 2026-12-30 12:00:00 创建待办\n"
+                "- 2026-12-30 12:30:00 构建成功并校验通过",
+            )
+            path4 = make_plan(root, "20261230-build-ok", doc4)
+            self.assertEqual(plans_cmd.check(root, path4), [])
+            archived = plans_cmd.archive(root, dry_run=True)
+            self.assertIn(
+                "plans/20261230-build-ok.md",
+                [item["src"] for item in archived["archived"]],
+            )
+
+            # 5) 非构建类 checked 保持原有行为（不要求产物）
+            rec_plain = evidence.add_evidence(
+                root, py_cmd("print('ok')"), "plain"
+            )
+            doc5 = make_doc(
+                type_="docs",
+                status="checked",
+                title="文档整理",
+                tasks="- [x] 整理文档",
+                verify="校验通过，证据 id: {}".format(rec_plain["id"]),
+            )
+            self.assertEqual(
+                plans_cmd.check(
+                    root, make_plan(root, "20261230-docs-no-build", doc5)
+                ),
+                [],
+            )
+
+    def test_checked_cross_platform_build_requires_both_platform_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            host = evidence.current_platform()
+            other = "linux" if host == "windows" else "windows"
+            host_art = "dist/host.bin"
+            write_text(root / host_art, "host-bin")
+            rec_host = evidence.add_evidence(
+                root, py_cmd("print('host')"), "cross-build-host", artifacts=[host_art]
+            )
+            win_id = rec_host["id"] if host == "windows" else "20261230120011-cross-build-win"
+            linux_id = rec_host["id"] if host == "linux" else "20261230120012-cross-build-linux"
+            if host != "windows":
+                self._write_platform_record(
+                    root, win_id, "windows", artifact_rel="dist/win-app.exe"
+                )
+            if host != "linux":
+                self._write_platform_record(
+                    root, linux_id, "linux", artifact_rel="dist/linux-app"
+                )
+            tasks = (
+                "- [x] Windows 端真实构建并留产物证据\n"
+                "- [x] Linux 端真实构建并留产物证据"
+            )
+            doc_ok = make_doc(
+                type_="feature",
+                status="checked",
+                title="双端构建支持",
+                background="Windows 与 Linux 双端构建",
+                tasks=tasks,
+                verify="Windows 证据 id: {}；Linux 证据 id: {}".format(
+                    win_id, linux_id
+                ),
+                progress="- 2026-12-30 12:00:00 创建待办\n"
+                "- 2026-12-30 12:30:00 两端构建成功并校验通过",
+            )
+            self.assertEqual(
+                plans_cmd.check(
+                    root, make_plan(root, "20261230-cross-build-ok", doc_ok)
+                ),
+                [],
+            )
+
+            # 另一端 exit 0 但无产物 → 拒绝并指出缺少该端产物证据
+            other_no_art_id = "20261230120013-cross-build-noart"
+            self._write_platform_record(root, other_no_art_id, other)
+            if host == "windows":
+                verify_bad = "Windows 证据 id: {}；Linux 证据 id: {}".format(
+                    win_id, other_no_art_id
+                )
+            else:
+                verify_bad = "Windows 证据 id: {}；Linux 证据 id: {}".format(
+                    other_no_art_id, linux_id
+                )
+            doc_bad = make_doc(
+                type_="feature",
+                status="checked",
+                title="双端构建支持",
+                background="Windows 与 Linux 双端构建",
+                tasks=tasks,
+                verify=verify_bad,
+            )
+            problems = plans_cmd.check(
+                root, make_plan(root, "20261230-cross-build-noart", doc_bad)
+            )
+            joined = "\n".join(problems)
+            self.assertIn("跨平台构建验收", joined)
+            self.assertIn("Linux 端" if other == "linux" else "Windows 端", joined)
+            self.assertIn("artifact_found", joined)
 
     def test_checked_refuses_temp_evidence_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1018,6 +1428,37 @@ class EvidencePlansCliTest(unittest.TestCase):
             self.assertEqual(len(payload["archived"]), 1)
             self.assertFalse((root / "plans" / (stem + ".md")).exists())
             self.assertTrue((root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).is_file())
+
+    def test_cli_evidence_add_multiple_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            write_text(root / "dist" / "a.bin", "aaa")
+            write_text(root / "dist" / "b.bin", "bb")
+            rc, out, err = run_cli(
+                [
+                    "evidence",
+                    "add",
+                    "--cmd",
+                    py_cmd("print('ok')"),
+                    "--tag",
+                    "build",
+                    "--artifact",
+                    "dist/a.bin",
+                    "--artifact",
+                    "dist/b.bin",
+                    "--json",
+                ],
+                cwd=root,
+            )
+            self.assertEqual(rc, 0, err)
+            rec = json.loads(out)
+            self.assertEqual(
+                [item["path"] for item in rec["artifacts"]],
+                ["dist/a.bin", "dist/b.bin"],
+            )
+            self.assertTrue(all(item["exists"] for item in rec["artifacts"]))
+            self.assertTrue(rec["artifact_found"])
+            self.assertTrue((root / EVIDENCE_REL / rec["id"] / "record.json").is_file())
 
     def test_cli_plans_check_reports_problems_nonzero(self):
         with tempfile.TemporaryDirectory() as tmp:

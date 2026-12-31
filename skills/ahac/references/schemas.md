@@ -137,6 +137,16 @@
   "stderr_head": "（stderr 前 ≤2000 字符）",
   "stdout_sha256": "...",
   "stderr_sha256": "...",
+  "artifacts": [
+    {
+      "path": "dist/app.exe",
+      "exists": true,
+      "kind": "file",
+      "size": 12345,
+      "sha256": "..."
+    }
+  ],
+  "artifact_found": true,
   "error": "timeout after 60s"
 }
 ```
@@ -144,7 +154,8 @@
 - `id` = `<YYYYMMDDHHMMSS>-<safe_tag>`（冲突追加 `-2`、`-3`）；`safe_tag` 仅保留 `[A-Za-z0-9_-]`，缺省 `cmd`。
 - `platform` 为 `sys.platform` 归一化值（`win32/cygwin/msys` → `windows`，`linux*` → `linux`，`darwin` → `macos`，其它原样）；`platform_raw` 为原始 `sys.platform`。旧证据记录无 `platform` 视为未知（legacy），不能用于满足跨平台双端校验。
 - 超时/异常时 `exit_code` 为 `null` 且可选 `error` 字段说明（如 `timeout after 60s`）；执行器关闭 stdin（`DEVNULL`）并按超时杀进程树；绝不伪造 exit code。
-- 生成方式：`ahac evidence add --cmd <命令> [--tag <标签>] [--timeout 60] [--json]`；`capabilities --verify` 对每个候选命令也写同形状记录（`tag = cap-<kind>`）。
+- `artifacts` 为产物检测列表（`ahac evidence add --artifact <路径>` 可重复指定，未指定为 `[]`）：每项 `{path, exists, kind, size, sha256}`，`kind` ∈ `file|dir|null`；相对路径相对项目根解析，仅项目根内路径参与检测（根外路径 `exists: false` 且带 `note`）；存在文件记 `size`（字节）与全量 `sha256`，目录 `size`/`sha256` 为 `null`；存在即算检测到（0 字节文件也算存在），目录存在也算。`artifact_found` 为任一产物 `exists=true`（无产物时为 `false`）。`sha256` 为 null 表示未计算/不存在（目录、缺失、根外）。
+- 生成方式：`ahac evidence add --cmd <命令> [--tag <标签>] [--artifact <产物路径> ...] [--timeout 60] [--json]`；`capabilities --verify` 对每个候选命令也写同形状记录（`tag = cap-<kind>`，`artifacts: []`、`artifact_found: false`，不检测产物，不能单独满足构建类验收）。
 
 ## 4. `.harness/experience/<slug>.md` 与 `INDEX.md`
 
@@ -297,7 +308,9 @@ created: 2026-12-30  # YYYY-MM-DD
 - `进展` 至少一条记录，每条须顶格以 `- YYYY-MM-DD HH:MM:SS ` 真实时间戳开头（缺 `- ` 前缀、缺时间戳或时间戳非法均报错；缩进续行、空行、单行 `<!-- ... -->` 注释与围栏代码块除外）；
 - `type: bug` + `status: done|checked` 须有真实验证记录：存在证据 id / `evidence/<id>/record.json` 路径、用户验证关键词（`用户验证`/`验证人`/`验收`/`验证轮次`/`轮次`）+ 明确「通过」（排除`不通过`/`未通过`）、或引用同名附件目录媒体文件（`.png/.jpg/.jpeg/.gif/.webp/.mp4/.mov/.mkv`）；
 - `status: checked`（任意 type）须固化校验证据：`验证` 章节引用存在的 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；且不得引用临时目录路径（`tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`AppData\Local\Temp` 等），否则 `plans check` 报错并拒绝归档。
-- **跨平台待办 `checked` 强制双端证据**：标题 + `背景` + `目标` + `验证` 命中跨平台关键词（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，`验证` 章节引用的已落盘证据记录必须至少包含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失则报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能计入。
+- **跨平台待办 `checked` 强制双端证据**：标题 + `背景` + `目标` + `验证` 命中跨平台关键词（`双端`/`跨平台`/`多端`/`双平台`，或同时提及 Windows 与 Linux）时，`验证` 章节引用的已落盘证据记录必须至少包含一条 `platform=windows` 与一条 `platform=linux`（文本明确只提 macOS 时要求至少两个不同平台）；缺失则报错 `跨平台待办 checked 需要 Windows 与 Linux 各自持久证据（已发现平台：...）` 并拒绝归档。旧证据记录无 `platform` 视为未知，不能计入。`status: done` 的跨平台待办同样要求双端持久证据（报 `跨平台待办 done 需要 ...`），并不得仍有未勾选的分端任务（否则应置 `needs-manual-verify`）。
+- **跨平台待办任务按端拆分**：标题/`背景`/`目标`/`验证` 命中跨平台需求时，`任务` 复选项必须至少有一条 Windows 端任务行与一条 Linux 端任务行（`- [ ]`/`- [x]`，两条不同行；平台词匹配 `windows|win32|win`、`linux|ubuntu|uos|kylin`，文本仅提 macOS 时至少两条不同平台任务）；缺失报错 `跨平台待办的任务需按端拆分（分别列出 Windows 端与 Linux 端任务）`。`done`/`checked` 下仍存在未勾选的分端任务也报错（应保持 `- [ ]` 且整条待办置 `needs-manual-verify`）。
+- **构建类验收 `checked` 须真实构建成功且检测到产物**：标题 + `背景` + `目标` + `任务` + `验证` 命中 `构建|build|编译|compile`（`build` 整词，大小写不敏感）时，`验证` 章节引用的已落盘证据记录至少一条须 `exit_code == 0` 且 `artifact_found == true`（或 `artifacts[]` 有 `exists: true`）；否则报错 `构建验收需要证据：真实构建成功（exit_code=0）且检测到构建产物（evidence add --artifact <产物路径>）；仅有构建脚本/命令清单或 exit 0 无产物不算通过`。跨平台构建类 `checked` 须 Windows 与 Linux 两端各自满足（`platform` 匹配 + `exit_code=0` + 产物存在，缺一端报 `跨平台构建验收...缺少：<端>`）。仅有构建脚本、能力清单、`capabilities --verify` 记录或 exit 0 无产物均不算通过。
 
 ## 9. 规则区块与生成标记（与代码常量一致）
 
