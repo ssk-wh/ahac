@@ -225,7 +225,7 @@ setup 写入的默认模板：
 ```
 
 - `sessions[session_id]` 由观测 hook 维护已读 transcript 字节偏移（增量解析）；
-- `setup` keys：`agents_md_created` / `agents_md_existed` / `agents_md_trailing_newline` / `settings_backup`（卸载时用于还原 AGENTS.md）；旧版安装可能仍是 `claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline`（对应 CLAUDE.md），`setup` 重跑时会迁移为 `agents_md_*`，`uninstall` 也会兼容读取旧键；`goal_set` 在 `.harness/config.json` 的 `setup` 中（见第 5 节），不写入 `state.json`；
+- `setup` keys：`agents_md_created` / `agents_md_existed` / `agents_md_trailing_newline` / `settings_backup`（卸载时用于还原 AGENTS.md）；旧版安装可能仍是 `claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline`（对应 CLAUDE.md），`setup` 重跑时会迁移为 `agents_md_*`，`uninstall` 也会兼容读取旧键；`goal_set` 在 `.harness/config.json` 的 `setup` 中（见第 5 节），不写入 `state.json`；项目已有 `CLAUDE.md` 时 setup 把其原有内容迁移到 `AGENTS.md` 并把 `CLAUDE.md` 写为固定指针 `@ AGENTS.md\n`（幂等依靠内容比对，不额外记状态键）；
 - `baseline`/`baseline_metrics` 存报告对比用基线指标（CLI 不自动写，可由协议流程写入）；`iteration`/`last_evolve` 亦可由协议流程更新（兼容读取 `generation`/`evolve_count`）。
 
 ## 7. `.harness/capability-manifest.json`
@@ -252,16 +252,16 @@ setup 写入的默认模板：
 
 `kind` ∈ `build|run|debug|test`；`status` ∈ `reused|generated`；`verified` ∈ `verified|inferred|unknown`；`evidence` 为证据 id 或 null。
 
-## 8. `plans/` 待办格式
+## 8. `plans/` 待办格式（固定模板）
 
-路径 `plans/YYYYMMDD-简述.md`，附件目录 `plans/<去 .md 名>/`，归档目录 `plans/已归档/`。
+路径 `plans/YYYYMMDD-简述.md`，附件目录 `plans/<去 .md 名>/`，归档目录 `plans/已归档/`。唯一固定模板见 `templates/plans-todo.md`，`ahac plans check` 强制以下规则：
 
 ```markdown
 ---
-type: bug
-status: in_progress
-priority: P1
-created: 2026-12-30
+type: bug            # bug | feature | chore | docs
+status: in_progress  # draft | in_progress | needs-manual-verify | done | checked | aborted
+priority: P1         # P0 | P1 | P2
+created: 2026-12-30  # YYYY-MM-DD
 ---
 
 # 标题
@@ -270,21 +270,23 @@ created: 2026-12-30
 ## 目标
 ## 设计
 ## 任务
+- [ ] 任务项
 ## 验证
 ## 当前状态 / 下一步
 ## 进展
 - 2026-12-30 10:00:00 创建待办
 ```
 
-- frontmatter 必填 `type` / `status` / `priority` / `created`；`status` ∈ `draft|in_progress|needs-manual-verify|done|checked|aborted`（生命周期 `draft` → `in_progress` → `done`（完成等待校验）→ `checked`（已校验通过）→ 归档，`aborted` 可中止归档；仅 `checked`/`aborted` 会被归档，`done` 等其余状态留在 `plans/` 顶层）；
-- 章节固定顺序：`背景` → `目标` → `设计` → `任务` → `验证` → `当前状态 / 下一步` → `进展`（`当前状态/下一步` 等价）；未知/重复章节报错；
-- `进展` 每条非空行（列表项去 `- ` 后）须以 `YYYY-MM-DD HH:MM:SS` 真实时间戳开头；
+- frontmatter **仅允许** `type` / `status` / `priority` / `created` 四个字段：缺字段或出现未知字段均报错；允许 YAML 行内 `#` 注释；`type` ∈ `bug|feature|chore|docs`；`status` ∈ `draft|in_progress|needs-manual-verify|done|checked|aborted`（生命周期 `draft` → `in_progress` → `done`（完成等待校验）→ `checked`（已校验通过）→ 归档，`aborted` 可中止归档；仅 `checked`/`aborted` 会被归档，`done` 等其余状态留在 `plans/` 顶层）；`priority` ∈ `P0|P1|P2`；`created` 为真实 `YYYY-MM-DD` 日期；
+- H1 标题 + 固定章节顺序：`背景` → `目标` → `设计` → `任务` → `验证` → `当前状态 / 下一步` → `进展`（`当前状态/下一步` 等价）；未知/重复章节报错；
+- `任务` 至少一个复选项，非空行须为复选项 `- [ ] 内容` / `- [x] 内容`（`- [X]` 亦可；缩进续行允许）；
+- `进展` 至少一条记录，每条须顶格以 `- YYYY-MM-DD HH:MM:SS ` 真实时间戳开头（缺 `- ` 前缀、缺时间戳或时间戳非法均报错；缩进续行、空行、单行 `<!-- ... -->` 注释与围栏代码块除外）；
 - `type: bug` + `status: done|checked` 须有真实验证记录：存在证据 id / `evidence/<id>/record.json` 路径、用户验证关键词（`用户验证`/`验证人`/`验收`/`验证轮次`/`轮次`）+ 明确「通过」（排除`不通过`/`未通过`）、或引用同名附件目录媒体文件（`.png/.jpg/.jpeg/.gif/.webp/.mp4/.mov/.mkv`）；
 - `status: checked`（任意 type）须固化校验证据：`验证` 章节引用存在的 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；且不得引用临时目录路径（`tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`AppData\Local\Temp` 等），否则 `plans check` 报错并拒绝归档。
 
 ## 9. 规则区块与生成标记（与代码常量一致）
 
-- 项目指令文件（`AGENTS.md`，跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或 `CLAUDE.md` 中 `@ AGENTS.md`）ahac 指令区块：起始 `<!-- ahac:begin -->`，结束 `<!-- ahac:end -->`（`setup_cmd.BLOCK_BEGIN` / `BLOCK_END`）；区块外用户内容保留。旧安装若在 `CLAUDE.md` 中残留该区块，`setup` 会移除并迁移到 `AGENTS.md`，`uninstall` 也会清理两处残留区块。
+- 项目指令文件（`AGENTS.md`，跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或 `CLAUDE.md` 中 `@ AGENTS.md`）ahac 指令区块：起始 `<!-- ahac:begin -->`，结束 `<!-- ahac:end -->`（`setup_cmd.BLOCK_BEGIN` / `BLOCK_END`）；区块外用户内容保留。项目已有 `CLAUDE.md` 时，setup 先把其原有内容（旧 ahac 区块与 `@ AGENTS.md` 指针除外，已包含则不重复）保留到 `AGENTS.md`，再把 `CLAUDE.md` 改写为固定指针 `@ AGENTS.md\n`（`setup_cmd.AGENTS_POINTER`）；旧安装残留在 `CLAUDE.md` 的区块同样按此迁移，`uninstall` 也会清理两处残留区块但保留 `@ AGENTS.md` 指针文件。
 - 常驻经验规则文件 `.claude/rules/ahac-experience.md`（`experience.RULES_REL`）：同样使用 `<!-- ahac:begin -->` 与 `<!-- ahac:end -->` 标记区块，只替换区块内内容。
 - 能力 skill 生成标记：`<!-- ahac:generated -->`（`capabilities.GENERATED_MARKER`），写入 `.claude/skills/<kind>-<slug>/SKILL.md` 头部；带此标记的 skill 不再被当作可复用 skill。
 - `.claude/settings.json` 中 ahac hook 条目带 `"ahac": true` 标识（外层条目与内层 hook 均有），默认注册 `Stop`/`SessionEnd`；显式 `setup --reminders` 才额外注册 `SessionStart`；uninstall 扫描全部事件按键按标识精确移除（含 SessionStart）；备份文件 `.claude/settings.json.ahac-bak`。

@@ -193,6 +193,28 @@ class DocsContractTests(unittest.TestCase):
         self.assertIn(".harness/patterns.md", _read(REF_DIR / "setup-protocol.md"))
         self.assertIn(".harness/patterns.md", _read(REF_DIR / "self-learning.md"))
 
+    def test_issue_two_modes_and_fixed_todo_format_documented(self) -> None:
+        plugin_root = AHAC_ROOT.parent.parent
+        issue_cmd = _read(plugin_root / "commands" / "issue.md")
+        for token in ("只建档", "立即执行", "不开始修复", "needs-manual-verify", "plans/YYYYMMDD"):
+            self.assertIn(token, issue_cmd)
+        proto = _read(REF_DIR / "issue-protocol.md")
+        for token in ("模式 A", "只建档", "模式 B", "立即执行", "判定规则", "templates/plans-todo.md"):
+            self.assertIn(token, proto)
+        setup_cmd_doc = _read(plugin_root / "commands" / "setup.md")
+        for token in ("AGENTS.md", "CLAUDE.md", "@ AGENTS.md"):
+            self.assertIn(token, setup_cmd_doc)
+        tpl = _read(AHAC_ROOT / "templates" / "plans-todo.md")
+        for token in (
+            "type:", "status:", "priority:", "created:",
+            "## 背景", "## 目标", "## 设计", "## 任务", "- [ ]",
+            "## 验证", "## 当前状态 / 下一步", "## 进展",
+        ):
+            self.assertIn(token, tpl)
+        schemas = _read(REF_DIR / "schemas.md")
+        for token in ("仅允许", "P0|P1|P2", "bug|feature|chore|docs", "复选项", "顶格"):
+            self.assertIn(token, schemas)
+
     def test_key_protocol_docs_content(self) -> None:
         checks = {
             "setup-protocol.md": ["--dry-run", "--force", "--revert-all", "--purge", "ahac setup", "AGENTS.md", "Codex"],

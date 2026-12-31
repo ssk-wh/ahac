@@ -8,5 +8,5 @@
 - Codex 等其它 agent：直接运行项目内自包含 CLI `python .harness/scripts/ahac.py <命令>`（scan / setup / evidence / plans / experience / context / apply / verify / revert / report / value / status / uninstall 等），与 Claude Code 遵循同一套协议；无自动 hook 观测，需由用户指示或手动执行 `ahac evidence add` 等命令落证据、记录观测。
 - 观测 hook 只向 `.harness/ledger/sessions.jsonl` 追加聚合计数，失败静默、不联网、不记录文件内容与密钥。
 - 改进必须带证据与快照，可用 `python .harness/scripts/ahac.py revert <imp_id>` 回滚。
-- 待办跟踪放 `plans/`（进展行带 `YYYY-MM-DD HH:MM:SS` 时间戳），过程文档放 `docs/`。
+- 待办跟踪放 `plans/`（固定格式模板 `templates/plans-todo.md`：四字段 frontmatter、固定章节顺序、任务为复选项、进展每条顶格 `- YYYY-MM-DD HH:MM:SS ` 开头），过程文档放 `docs/`。
 <!-- ahac:end -->

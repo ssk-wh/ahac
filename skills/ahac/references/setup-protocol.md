@@ -51,8 +51,13 @@ python .harness/scripts/ahac.py setup --goal "<目标文本或文件>" [--dry-ru
 - `.harness/patterns.md`（从 skill `references/patterns.md` 复制的跨项目模式库快照，供访谈草案与 evolve 参考；已有文件重跑不覆盖以保留项目内新增模式；从目标项目内 `.harness/scripts/ahac.py` 离线重跑且无 skill `references/` 时跳过复制、不报错）
 - `.claude/commands/ahac.md`（`/ahac` 用户触发命令，路由到本 skill 的 `SKILL.md` 与 `references/`）
 - 目录 `plans/`、`plans/已归档/`、`docs/`
-- 指令区块追加到项目根 **`AGENTS.md`**（跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 引用）：已存在则在末尾追加/替换 `<!-- ahac:begin --> ... <!-- ahac:end -->` 区块，区块外内容保留；不存在则新建；不创建也不改写无 ahac 区块的 `CLAUDE.md`。
-  - **旧安装迁移**：若 `CLAUDE.md` 仍含 `<!-- ahac:begin --> ... <!-- ahac:end -->` 区块，`setup` 会移除该区块（还原区块外原文与尾部换行；仅 ahac 创建且移除后为空时删除文件，依据旧 state 的 `claude_md_*` 键）并把指令写入 `AGENTS.md`；`.harness/state.json` 的 `setup` 键同时由 `claude_md_*` 迁移为 `agents_md_created` / `agents_md_existed` / `agents_md_trailing_newline`。
+- 指令区块追加到项目根 **`AGENTS.md`**（跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 指针引用）：已存在则在末尾追加/替换 `<!-- ahac:begin --> ... <!-- ahac:end -->` 区块，区块外内容保留；不存在则新建。
+  - **`CLAUDE.md` → `AGENTS.md` 迁移（项目根已有 `CLAUDE.md` 时）**：
+    1. 先确保 `CLAUDE.md` 中除 ahac 区块与 `@ AGENTS.md` 指针之外的原有内容原样保留在 `AGENTS.md`：`AGENTS.md` 尚未包含该内容则追加（`AGENTS.md` 不存在则连同 ahac 区块一起新建）；已包含则不重复追加；
+    2. 随后把 `CLAUDE.md` 内容改写为固定指针 `@ AGENTS.md`（文件内容恰为 `@ AGENTS.md\n`）；
+    3. 幂等：重跑 setup 时 `CLAUDE.md` 已是 `@ AGENTS.md` → 不重复追加；用户之后若又在 `CLAUDE.md` 写入新内容，重跑 setup 会把未出现在 `AGENTS.md` 中的新内容追加过去后再次简化为指针；
+    4. 项目**没有** `CLAUDE.md` 时不创建它，只写 `AGENTS.md`。
+  - **旧安装迁移**：若 `CLAUDE.md` 仍含 `<!-- ahac:begin --> ... <!-- ahac:end -->` 区块，同样按上述规则迁移：区块外原文保留/追加到 `AGENTS.md`、旧区块不迁入、`CLAUDE.md` 改为 `@ AGENTS.md` 指针（不再删除旧文件）；`.harness/state.json` 的 `setup` 键同时由 `claude_md_*` 迁移为 `agents_md_created` / `agents_md_existed` / `agents_md_trailing_newline`。
 - `.claude/settings.json` 合并追加 `Stop` 与 `SessionEnd` hook 条目（带 `"ahac": true` 标识，命令为 `python "<项目根>/.harness/scripts/observe_hook.py"`）；加 `--reminders` 时再追加 `SessionStart` 条目（`observe_hook.py` 在有提醒时输出 `hookSpecificOutput.additionalContext`，无提醒时静默）。首次改动前备份为 `.claude/settings.json.ahac-bak`（已有备份不覆盖），只合并追加不删除用户已有 hooks/settings。
 
 冲突与失败处理：
@@ -80,7 +85,7 @@ python .harness/scripts/ahac.py capabilities --verify
 
 ## 7. 多 agent 支持（Claude Code 与 Codex 等）
 
-- **通用指令文件**：`AGENTS.md` 是 ahac 的权威指令文件，Codex 等读取 `AGENTS.md` 的 agent 会自动获得 ahac 的使用约束与命令入口。Claude Code 可原生读取 `AGENTS.md`；若项目使用 `CLAUDE.md`，可在其中写 `@ AGENTS.md` 引入（setup 不改写既有 `CLAUDE.md`）。
+- **通用指令文件**：`AGENTS.md` 是 ahac 的权威指令文件，Codex 等读取 `AGENTS.md` 的 agent 会自动获得 ahac 的使用约束与命令入口。Claude Code 可原生读取 `AGENTS.md`；项目已有 `CLAUDE.md` 时 setup 会把其原有内容迁移到 `AGENTS.md` 并把 `CLAUDE.md` 改为 `@ AGENTS.md` 固定指针，使 Claude Code 继续通过该指针读到同一份指令；项目原本没有 `CLAUDE.md` 则不会创建它。
 - **Claude Code（完整支持）**：插件命令 `/ahac:<命令>`（有补全）、`Stop`/`SessionEnd` hook 自动观测会话聚合信号写入 `.harness/ledger/sessions.jsonl`、`.claude/settings.json` hook 与 `.claude/commands/ahac.md`。
 - **Codex 等其它 agent（AGENTS.md + 自包含 CLI）**：直接运行项目内自包含 CLI `python .harness/scripts/ahac.py <命令>`（`scan` / `setup` / `evidence add` / `plans check|archive` / `experience` / `context` / `apply` / `verify` / `revert` / `report` / `value` / `status` / `uninstall`），plans、证据、经验、价值分与报告流程与 Claude Code 完全一致。**无自动 hook 观测**：Codex 等不会自动调用 `observe_hook.py`，需由用户指示（如「ahac <子命令>」）或 agent 主动执行 `ahac evidence add` 落盘证据、手工在 `.harness/ledger/observations.md` 或 `sessions.jsonl` 记录观测；`--reminders` 的 SessionStart 提醒也仅对 Claude Code 生效。
 
@@ -90,7 +95,7 @@ python .harness/scripts/ahac.py capabilities --verify
 python .harness/scripts/ahac.py uninstall [--revert-all] [--purge] [--json]
 ```
 
-- 默认：移除 `settings.json` 中所有带 ahac 标识的 hook 条目（`Stop`/`SessionEnd`，以及启用提醒时注册的 `SessionStart`）；若去除后与 `.claude/settings.json.ahac-bak` 内容一致则整文件恢复并清理备份；移除 `AGENTS.md`（以及旧安装残留的 `CLAUDE.md`）中 `<!-- ahac:begin --> ... <!-- ahac:end -->` 区块并还原尾部换行（仅 ahac 创建且移除后为空时删除文件）；删除 `.claude/commands/ahac.md`；**保留** `.harness/` 台账与已应用的改进（规则/脚本/skill 已是项目资产）。旧安装 state 中仅有 `claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline` 时卸载会自动兼容读取（`agents_md_*` 优先）。
+- 默认：移除 `settings.json` 中所有带 ahac 标识的 hook 条目（`Stop`/`SessionEnd`，以及启用提醒时注册的 `SessionStart`）；若去除后与 `.claude/settings.json.ahac-bak` 内容一致则整文件恢复并清理备份；移除 `AGENTS.md` 中 `<!-- ahac:begin --> ... <!-- ahac:end -->` 区块并还原尾部换行（仅 ahac 创建且移除后为空时删除文件）；**不改写/不删除** `CLAUDE.md` 中的 `@ AGENTS.md` 指针文件（`AGENTS.md` 里由 `CLAUDE.md` 迁移来的原有内容保留；仅当 `CLAUDE.md` 还残留旧 ahac 区块时才移除该旧区块）；删除 `.claude/commands/ahac.md`；**保留** `.harness/` 台账与已应用的改进（规则/脚本/skill 已是项目资产）。旧安装 state 中仅有 `claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline` 时卸载会自动兼容读取（`agents_md_*` 优先）。
 - `--revert-all`：先按快照回滚全部未回滚且带快照的活跃改进，再拆底座。
 - `--purge`：同时删除 `.harness/`（会丢失审计与回滚数据，执行前应向用户确认告警）。
 - 幂等：无 ahac hook/区块时安全返回。

@@ -267,9 +267,10 @@ class E2EFixtureTest(unittest.TestCase):
             self.assertIn("<!-- ahac:begin -->", agents_text)
             self.assertIn("<!-- ahac:end -->", agents_text)
             self.assertIn("Codex", agents_text)
-            # CLAUDE.md 既有内容不被改写（新安装只写 AGENTS.md）
+            # CLAUDE.md 原有内容迁移到 AGENTS.md，CLAUDE.md 改为 `@ AGENTS.md` 指针
+            self.assertIn(fixture["claude_md"].strip(), agents_text)
             self.assertEqual(
-                (root / "CLAUDE.md").read_text(encoding="utf-8"), fixture["claude_md"]
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
             )
             state_res = json.loads(
                 (root / ".harness" / "state.json").read_text(encoding="utf-8")
@@ -551,8 +552,16 @@ class E2EFixtureTest(unittest.TestCase):
             )
             self.assertEqual(restored_settings, fixture["settings"])
             self.assertFalse((root / ".claude" / "settings.json.ahac-bak").exists())
-            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), fixture["agents_md"])
-            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), fixture["claude_md"])
+            self.assertEqual(
+                (root / "AGENTS.md").read_text(encoding="utf-8"),
+                fixture["agents_md"].rstrip("\n")
+                + "\n\n"
+                + fixture["claude_md"].strip()
+                + "\n",
+            )
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
             self.assertFalse((root / ".claude" / "commands" / "ahac.md").exists())
             self.assertTrue((root / ".harness" / "goal.md").is_file())
             self.assertTrue((root / ".harness" / "ledger" / "sessions.jsonl").is_file())

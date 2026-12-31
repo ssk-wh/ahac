@@ -10,7 +10,7 @@ description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolv
 - 空 / `help`：列出本表每个命令的作用与用法，并附当前 `.harness/` 状态摘要（只读）。
 - `setup [目标]`：新项目初始化——扫描项目、确认工作目标，创建 `.harness/`、观测 hook、指令区块与 `/ahac` 命令，并识别/生成能力 skill；幂等，已接入项目可重复运行（`--reminders` 开启可选提醒）。
 - `evolve`：回顾上次以来的会话与台账，产出带证据/指标的改进候选并应用（低风险自动、高风险先确认），到期用指标验证有效/无效，整理经验与待办，最后给出摘要。
-- `issue <描述>`：问题跟进——先建 `plans/` 待办，落真实证据，修复并验证，完成后自动归档。
+- `issue <描述>`：问题跟进，两种用法——`issue 只建档 <描述>` 只建固定格式 `plans/` 待办（落盘即停，不修复不跑证据）；`issue <描述>` / `issue 执行 <描述>` 立即执行（建档 → 真实证据 → 修复验证 → `done` 等待校验 → `checked` 固化证据后归档）；`issue 继续 plans/<文件>` 续做已有待办。
 - `capabilities [--verify]`：识别构建/运行/调试/测试能力 skill，复用已有，缺才生成并实测。
 - `experience [add|lookup|hit|list|promote|demote] <slug>`：分层经验——登记、查阅提权、命中、升为常驻规则、降级。
 - `value [list|recheck]`：查看改进/经验的价值分；`recheck` 周期复检标 stale 并给回滚/降级/裁剪建议。

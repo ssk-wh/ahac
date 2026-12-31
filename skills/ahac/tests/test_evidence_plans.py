@@ -264,6 +264,111 @@ class PlansCheckTest(unittest.TestCase):
             problems2 = plans_cmd.check(root, path2)
             self.assertTrue(problems2, "非法时间戳应报问题")
 
+    def test_check_fixed_frontmatter_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            # 合法 canonical 文档通过（含模板行内注释也可解析）
+            canonical = make_doc(type_="bug", status="in_progress")
+            path = make_plan(root, "20261230-fm-ok", canonical)
+            self.assertEqual(plans_cmd.check(root, path), [])
+            commented = canonical.replace(
+                "type: bug\n",
+                "type: bug            # bug | feature | chore | docs\n",
+            ).replace(
+                "status: in_progress\n",
+                "status: in_progress  # draft | in_progress | needs-manual-verify | done | checked | aborted\n",
+            ).replace("priority: P1\n", "priority: P1         # P0 | P1 | P2\n")
+            path_c = make_plan(root, "20261230-fm-comment", commented)
+            self.assertEqual(plans_cmd.check(root, path_c), [])
+
+            # 缺字段
+            missing = make_doc().replace("created: 2026-12-30\n", "")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-fm-missing", missing))
+            self.assertTrue(any("缺少字段: created" in p for p in problems), problems)
+            # 额外字段
+            extra = make_doc().replace("created: 2026-12-30\n", "created: 2026-12-30\nowner: me\n")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-fm-extra", extra))
+            self.assertTrue(any("未知字段" in p and "owner" in p for p in problems), problems)
+            # 非法 type
+            for bad_type in ("task", "Bug", ""):
+                bad = make_doc().replace("type: feature\n", "type: {}\n".format(bad_type) if bad_type else "")
+                problems = plans_cmd.check(root, make_plan(root, "20261230-fm-type-" + (bad_type or "empty"), bad))
+                self.assertTrue(
+                    any("type" in p for p in problems), "{}: {}".format(bad_type, problems)
+                )
+            # 非法 priority
+            bad_pri = make_doc().replace("priority: P1\n", "priority: P3\n")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-fm-pri", bad_pri))
+            self.assertTrue(any("priority" in p for p in problems), problems)
+            # 非法 created：格式 / 非真实日期
+            for bad_created in ("2026/12/30", "2026-13-40", "20261230"):
+                bad = make_doc().replace("created: 2026-12-30\n", "created: {}\n".format(bad_created))
+                problems = plans_cmd.check(
+                    root, make_plan(root, "20261230-fm-created-" + bad_created.replace("/", "_"), bad)
+                )
+                self.assertTrue(
+                    any("created" in p for p in problems), "{}: {}".format(bad_created, problems)
+                )
+
+    def test_check_tasks_must_be_checkboxes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            # 任务章节没有复选项
+            no_check = make_doc(tasks="（待补充任务）")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-task-none", no_check))
+            self.assertTrue(any("复选项" in p for p in problems), problems)
+            # 非复选列表项
+            plain = make_doc(tasks="- 任务一\n- [ ] 任务二")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-task-plain", plain))
+            self.assertTrue(any("复选项" in p for p in problems), problems)
+            # 未勾选/已勾选 + 缩进续行均通过
+            ok = make_doc(tasks="- [ ] 任务一\n- [x] 已完成任务\n  - 续行说明\n- [X] 大写勾选")
+            self.assertEqual(plans_cmd.check(root, make_plan(root, "20261230-task-ok", ok)), [])
+
+    def test_check_progress_requires_leading_dash_and_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            # 缺 `- ` 前缀
+            no_dash = make_doc(progress="2026-12-30 12:00:00 创建待办")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-progress-nodash", no_dash))
+            self.assertTrue(any("时间戳" in p or "`- `" in p for p in problems), problems)
+            # 只有时间戳没有内容？仍视为格式合法；缺时间戳报错
+            no_ts = make_doc(progress="- 创建待办")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-progress-nots", no_ts))
+            self.assertTrue(any("时间戳" in p for p in problems), problems)
+            # 进展章节为空 → 至少要一条
+            empty = make_doc(progress="")
+            problems = plans_cmd.check(root, make_plan(root, "20261230-progress-empty", empty))
+            self.assertTrue(any("至少需要一条" in p for p in problems), problems)
+            # 缩进续行允许；缩进列表项不允许
+            cont = make_doc(
+                progress="- 2026-12-30 12:00:00 创建待办\n  继续说明（缩进续行）\n  - 缩进列表项"
+            )
+            problems = plans_cmd.check(root, make_plan(root, "20261230-progress-cont", cont))
+            self.assertEqual(len([p for p in problems if "进展" in p]), 1, problems)
+
+    def test_check_valid_canonical_doc_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = (
+                "---\n"
+                "type: bug            # bug | feature | chore | docs\n"
+                "status: in_progress  # draft | in_progress | needs-manual-verify | done | checked | aborted\n"
+                "priority: P1         # P0 | P1 | P2\n"
+                "created: 2026-12-30    # YYYY-MM-DD\n"
+                "---\n\n"
+                "# 启动崩溃\n\n"
+                "## 背景\n现象说明\n\n"
+                "## 目标\n- 修复后正常启动\n\n"
+                "## 设计\n定位根因并修复\n\n"
+                "## 任务\n- [ ] 复现并留证据\n- [x] 定位根因\n\n"
+                "## 验证\n（待验证）\n\n"
+                "## 当前状态 / 下一步\n- 继续复现\n\n"
+                "## 进展\n- 2026-12-30 10:00:00 创建待办，开始复现\n"
+            )
+            path = make_plan(root, "20261230-canonical", doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+
     def test_check_user_verification_table_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")

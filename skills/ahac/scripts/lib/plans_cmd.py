@@ -1,14 +1,21 @@
 """plans 待办文档校验与自动归档（设计 §5.9）。
 
-- ``check(root, path) -> list[str]``：校验 frontmatter 四字段（type/status/priority/created）、
-  固定章节顺序（标题 → 背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展）、
-  「进展」行首时间戳；`type: bug` 且 `status` 为 done/checked 须有真实验证记录（证据引用、
-  用户验证轮次/表格，或验证章节提及同名附件目录中的媒体文件）；`status: checked`（已校验
-  通过，任意 type）还必须固化校验证据：验证章节引用已落盘证据 record.json 或同名附件目录
-  中存在的持久文件，且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据。返回问题列表，空=通过。
-  ``status`` 允许 draft/in_progress/needs-manual-verify/done/checked/aborted；
-  `needs-manual-verify`（无法实测、待人工复验）仅校验格式，不要求验证记录；`done` 表示完成、
-  留在 `plans/` 等待校验，不自动归档。
+- ``check(root, path) -> list[str]``：校验固定待办格式（模板 ``templates/plans-todo.md``）：
+  - frontmatter 固定四字段 ``type``/``status``/``priority``/``created``（不允许未知字段，
+    允许 YAML 行内 ``#`` 注释）；``type`` ∈ bug|feature|chore|docs，``status`` ∈
+    draft|in_progress|needs-manual-verify|done|checked|aborted，``priority`` ∈ P0|P1|P2，
+    ``created`` 为真实 ``YYYY-MM-DD`` 日期；
+  - H1 标题 + 固定章节顺序（背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展），
+    不允许未知/重复章节；
+  - 「任务」至少一个复选项（``- [ ]`` / ``- [x]`` / ``- [X]``），非空行须为复选项（缩进续行允许）；
+  - 「进展」至少一条，且每条须顶格以 ``- YYYY-MM-DD HH:MM:SS `` 开头（时间戳须为真实日期时间；
+    缩进续行、空行与单行 HTML 注释允许）；
+  - ``type: bug`` 且 ``status`` 为 done/checked 须有真实验证记录（证据引用、用户验证轮次/表格，
+    或验证章节提及同名附件目录中的媒体文件）；``status: checked``（已校验通过，任意 type）
+    还必须固化校验证据：验证章节引用已落盘证据 record.json 或同名附件目录中存在的持久文件，
+    且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据。返回问题列表，空=通过。
+  ``needs-manual-verify``（无法实测、待人工复验）仅校验格式，不要求验证记录；``done`` 表示完成、
+  留在 ``plans/`` 等待校验，不自动归档。
 - ``archive(root, dry_run=False) -> dict``：遍历 `plans/*.md`，仅 `status` 为 checked/aborted 的
   待办先过 ``check``，通过则连同同名附件目录移动到 `plans/已归档/`；目标同名冲突时文档与目录
   同步追加 ``-2``、``-3`` 后缀；拒绝项进 ``refused: [{path, reasons}]``；其余状态（含 done、
@@ -31,6 +38,7 @@ ARCHIVE_DIR_NAME = "已归档"
 EVIDENCE_REL = ".harness/ledger/evidence"
 
 REQUIRED_FRONTMATTER = ("type", "status", "priority", "created")
+ALLOWED_TYPES = ("bug", "feature", "chore", "docs")
 ALLOWED_STATUS = (
     "draft",
     "in_progress",
@@ -39,6 +47,7 @@ ALLOWED_STATUS = (
     "checked",
     "aborted",
 )
+ALLOWED_PRIORITY = ("P0", "P1", "P2")
 ARCHIVE_STATUS = ("checked", "aborted")
 
 # 章节名按去除空白后的形式比较，因此 `当前状态 / 下一步` 与 `当前状态/下一步` 等价
@@ -56,8 +65,9 @@ MEDIA_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov", ".mkv")
 
 HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 H1_RE = re.compile(r"^#(?!#)\s+\S")
-BULLET_RE = re.compile(r"^[-*+]\s+(.*)$")
-TIMESTAMP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\s|$)")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TASK_CHECKBOX_RE = re.compile(r"^-\s+\[([ xX])\](?:\s.*)?$")
+PROGRESS_LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\s|$)")
 EVIDENCE_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(\d{8}\d{6})-[A-Za-z0-9_-]+")
 EVIDENCE_PATH_RE = re.compile(r"evidence/([^/`\s)\]]+)/record\.json")
 USER_VERIFY_KEYWORDS = ("用户验证", "验证人", "验收", "验证轮次", "轮次")
@@ -82,6 +92,19 @@ def _display_section(norm: str) -> str:
     return SECTION_DISPLAY.get(norm, norm)
 
 
+def _clean_frontmatter_value(value: str) -> str:
+    """清理 frontmatter 单值：去引号、去 YAML 行内 ``#`` 注释（模板指引注释可保留）。"""
+    value = value.strip()
+    if value[:1] in ("'", '"'):
+        if len(value) >= 2 and value[-1] == value[0]:
+            return value[1:-1]
+        match = re.match(r"^(['\"])(.*?)\1\s*(?:#.*)?$", value)
+        if match:
+            return match.group(2)
+        return value
+    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
+
+
 def _split_frontmatter(text: str) -> Tuple[Optional[Dict[str, str]], List[str]]:
     """拆出 YAML 简单 ``key: value`` frontmatter；无合法区块返回 (None, 全部行)。"""
     if text.startswith("\ufeff"):
@@ -98,11 +121,8 @@ def _split_frontmatter(text: str) -> Tuple[Optional[Dict[str, str]], List[str]]:
                     continue
                 key, value = line.split(":", 1)
                 key = key.strip()
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                    value = value[1:-1]
                 if key:
-                    meta[key] = value
+                    meta[key] = _clean_frontmatter_value(value)
             return meta, lines[i + 1:]
     return None, lines
 
@@ -203,11 +223,43 @@ def _check_frontmatter(meta: Optional[Dict[str, str]]) -> List[str]:
     for key in REQUIRED_FRONTMATTER:
         if not meta.get(key):
             problems.append("frontmatter 缺少字段: {}".format(key))
-    status = (meta.get("status") or "").strip().lower()
+    unknown = sorted(key for key in meta.keys() if key not in REQUIRED_FRONTMATTER)
+    if unknown:
+        problems.append(
+            "frontmatter 存在未知字段: {}（固定字段仅 type/status/priority/created）".format(
+                "、".join(unknown)
+            )
+        )
+    doc_type = (meta.get("type") or "").strip()
+    if doc_type and doc_type not in ALLOWED_TYPES:
+        problems.append(
+            "type 非法: {}（允许 {}）".format(doc_type, "|".join(ALLOWED_TYPES))
+        )
+    status = (meta.get("status") or "").strip()
     if status and status not in ALLOWED_STATUS:
         problems.append(
             "status 非法: {}（允许 {}）".format(status, "|".join(ALLOWED_STATUS))
         )
+    priority = (meta.get("priority") or "").strip()
+    if priority and priority not in ALLOWED_PRIORITY:
+        problems.append(
+            "priority 非法: {}（允许 {}）".format(
+                priority, "|".join(ALLOWED_PRIORITY)
+            )
+        )
+    created = (meta.get("created") or "").strip()
+    if created:
+        valid_created = False
+        if DATE_RE.match(created):
+            try:
+                datetime.strptime(created, "%Y-%m-%d")
+                valid_created = True
+            except ValueError:
+                valid_created = False
+        if not valid_created:
+            problems.append(
+                "created 非法: {}（须为真实日期 YYYY-MM-DD）".format(created)
+            )
     return problems
 
 
@@ -251,8 +303,54 @@ def _check_sections(
     return problems, bodies
 
 
-def _check_progress(progress_body: str) -> List[str]:
+def _check_tasks(tasks_body: str) -> List[str]:
+    """任务章节：至少一个复选项，非空行须为复选项（允许缩进续行与注释/围栏）。"""
     problems: List[str] = []
+    count = 0
+    in_fence = False
+    for raw_line in tasks_body.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped:
+            continue
+        if stripped.startswith("<!--") and stripped.endswith("-->"):
+            continue
+        if raw_line[:1] in (" ", "\t"):
+            # 缩进行：缩进续行/子项允许；若缩进项本身是复选项也计入，但格式非法仍报错
+            if stripped.startswith("- ["):
+                if TASK_CHECKBOX_RE.match(stripped):
+                    count += 1
+                else:
+                    problems.append(
+                        "任务 复选项格式非法（应为 `- [ ] 内容` 或 `- [x] 内容`）: {}".format(
+                            stripped[:60]
+                        )
+                    )
+            continue
+        if not stripped.startswith("- ["):
+            problems.append(
+                "任务 行必须为待办复选项（`- [ ]` / `- [x]`）: {}".format(stripped[:60])
+            )
+            continue
+        if not TASK_CHECKBOX_RE.match(stripped):
+            problems.append(
+                "任务 复选项格式非法（应为 `- [ ] 内容` 或 `- [x] 内容`）: {}".format(
+                    stripped[:60]
+                )
+            )
+            continue
+        count += 1
+    if count == 0:
+        problems.append("任务 章节至少需要一个复选项（- [ ] 或 - [x]）")
+    return problems
+
+
+def _check_progress(progress_body: str) -> List[str]:
+    """进展章节：至少一条，每条顶格 ``- YYYY-MM-DD HH:MM:SS `` 开头（真实日期时间）。"""
+    problems: List[str] = []
+    count = 0
     in_fence = False
     for raw_line in progress_body.splitlines():
         stripped = raw_line.strip()
@@ -263,14 +361,19 @@ def _check_progress(progress_body: str) -> List[str]:
             continue
         if stripped.startswith("<!--") and stripped.endswith("-->"):
             continue
-        content = stripped
-        bullet = BULLET_RE.match(content)
-        if bullet:
-            content = bullet.group(1).strip()
-        match = TIMESTAMP_RE.match(content)
+        if raw_line[:1] in (" ", "\t"):
+            # 缩进续行允许；缩进的项目符号行不允许
+            if stripped.startswith("-"):
+                problems.append(
+                    "进展 行须顶格并以 `- YYYY-MM-DD HH:MM:SS ` 时间戳开头: {}".format(
+                        stripped[:60]
+                    )
+                )
+            continue
+        match = PROGRESS_LINE_RE.match(stripped)
         if not match:
             problems.append(
-                "进展 行缺少 YYYY-MM-DD HH:MM:SS 时间戳: {}".format(
+                "进展 行须以 `- YYYY-MM-DD HH:MM:SS ` 时间戳开头（缺少 `- ` 或时间戳格式非法）: {}".format(
                     stripped[:60]
                 )
             )
@@ -284,6 +387,10 @@ def _check_progress(progress_body: str) -> List[str]:
             problems.append(
                 "进展 行时间戳非法（需为真实日期时间）: {}".format(stripped[:60])
             )
+            continue
+        count += 1
+    if count == 0:
+        problems.append("进展 章节至少需要一条 `- YYYY-MM-DD HH:MM:SS ...` 进展记录")
     return problems
 
 
@@ -377,6 +484,8 @@ def check(root: Any, path: Any) -> List[str]:
     section_problems, bodies = _check_sections(title_ok, raw_sections)
     problems.extend(section_problems)
 
+    if "任务" in bodies:
+        problems.extend(_check_tasks(bodies["任务"]))
     if "进展" in bodies:
         problems.extend(_check_progress(bodies["进展"]))
 
@@ -565,7 +674,8 @@ def run(args: Any) -> int:
         print("ahac plans check <file> [--json]")
         print("ahac plans archive [--dry-run] [--json]")
         print(
-            "  check：校验待办格式/章节顺序/进展时间戳/验证记录；"
+            "  check：按模板 templates/plans-todo.md 校验固定待办格式"
+            "（四字段 frontmatter 与枚举值/固定章节顺序/任务复选项/进展 `- YYYY-MM-DD HH:MM:SS ` 行/验证记录）；"
             "archive：归档 checked/aborted 待办（done 留在 plans/ 等待校验）"
         )
         return 0

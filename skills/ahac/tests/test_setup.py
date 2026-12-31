@@ -593,13 +593,16 @@ class SetupTest(unittest.TestCase):
             self.assertTrue(result["settings_ok"])
             self.assertTrue(result["migrated_from_claude_md"])
             self.assertTrue(result["state_migrated"])
-            # CLAUDE.md 移除区块、恢复原文（含尾部换行）
-            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), original)
+            # CLAUDE.md 改为固定指针 `@ AGENTS.md`
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
             self.assertNotIn("ahac:begin", (root / "CLAUDE.md").read_text(encoding="utf-8"))
-            # AGENTS.md 获得新区块
+            # AGENTS.md 保留原内容并获得新区块（旧 ahac 区块不迁移）
             agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
             self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
             self.assertIn(".harness/goal.md", agents_text)
+            self.assertIn(original.strip(), agents_text)
             self.assertNotIn("OLD-LEGACY", agents_text)
             # state 键迁移为 agents_md_*，保留其他字段
             state = json.loads(
@@ -648,10 +651,13 @@ class SetupTest(unittest.TestCase):
             )
             result = setup_cmd.run_setup(root, goal_text="目标")
             self.assertTrue(result["migrated_from_claude_md"])
-            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), original)
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
             self.assertTrue((root / "AGENTS.md").is_file())
+            self.assertIn(original, (root / "AGENTS.md").read_text(encoding="utf-8"))
 
-    def test_setup_migrates_legacy_created_claude_md_and_deletes_empty_file(self):
+    def test_setup_migrates_legacy_ahac_only_claude_md_to_pointer(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")
             legacy_block = (
@@ -669,10 +675,15 @@ class SetupTest(unittest.TestCase):
             )
             result = setup_cmd.run_setup(root, goal_text="目标")
             self.assertTrue(result["migrated_from_claude_md"])
-            self.assertFalse((root / "CLAUDE.md").exists())
-            self.assertTrue((root / "AGENTS.md").is_file())
+            # 旧版仅含 ahac 区块的 CLAUDE.md 也不再删除，改为 `@ AGENTS.md` 指针
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertNotIn("OLD-LEGACY", agents_text)
             self.assertTrue(
-                any("已删除" in note for note in result["notes"]), result["notes"]
+                any("指针" in note for note in result["notes"]), result["notes"]
             )
 
     def test_setup_dry_run_migration_writes_nothing(self):
@@ -771,6 +782,122 @@ class SetupTest(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertFalse((root / ".harness").exists())
             self.assertEqual(_settings_path(root).read_text(encoding="utf-8"), "{broken")
+
+
+class ClaudeMdPointerMigrationTest(unittest.TestCase):
+    def test_setup_migrates_claude_md_content_to_agents_md_and_writes_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            claude_content = "# 项目说明\n\n- 原有 CLAUDE.md 规则\n"
+            (root / "CLAUDE.md").write_text(claude_content, encoding="utf-8")
+
+            result = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(result["settings_ok"])
+            self.assertTrue(result["migrated_from_claude_md"])
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn(claude_content.strip(), agents_text)
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertIn(".harness/goal.md", agents_text)
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+            self.assertIn("CLAUDE.md", result["written"])
+            self.assertIn("AGENTS.md", result["written"])
+            state = json.loads(
+                (root / ".harness" / "state.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(state["setup"]["agents_md_created"])
+            self.assertFalse(state["setup"]["agents_md_existed"])
+
+            # 重跑幂等：不重复追加内容，CLAUDE.md 保持指针
+            r2 = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertFalse(r2["migrated_from_claude_md"])
+            self.assertEqual(
+                (root / "AGENTS.md").read_text(encoding="utf-8"), agents_text
+            )
+            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8").count(claude_content.strip()), 1)
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+
+    def test_setup_appends_claude_content_to_existing_agents_md_without_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            agents_original = "# AGENTS 约定\n\n- 保持测试通过\n"
+            claude_content = "# 项目说明\n\n- 来自 CLAUDE.md 的规则\n"
+            (root / "AGENTS.md").write_text(agents_original, encoding="utf-8")
+            (root / "CLAUDE.md").write_text(claude_content, encoding="utf-8")
+
+            result = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(result["settings_ok"])
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertTrue(agents_text.startswith(agents_original))
+            self.assertEqual(agents_text.count(claude_content.strip()), 1)
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+
+            # 用户之后又在 CLAUDE.md 写入新内容：只追加新内容（未在 AGENTS.md 中出现过），
+            # 已存在的内容不重复
+            (root / "CLAUDE.md").write_text(
+                claude_content + "\n- 新增规则\n", encoding="utf-8"
+            )
+            new_custom = (claude_content + "\n- 新增规则").strip()
+            setup_cmd.run_setup(root, goal_text="目标")
+            agents_text2 = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text2.count(claude_content.strip()), 2)
+            self.assertIn(new_custom, agents_text2)
+            self.assertEqual(
+                agents_text2.count("<!-- ahac:begin -->"), 1
+            )
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+
+    def test_setup_does_not_duplicate_claude_content_already_in_agents_md(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            shared = "# 共用约定\n\n- 相同规则"
+            (root / "AGENTS.md").write_text(shared + "\n", encoding="utf-8")
+            (root / "CLAUDE.md").write_text(shared + "\n", encoding="utf-8")
+
+            setup_cmd.run_setup(root, goal_text="目标")
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text.count(shared), 1)
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+
+    def test_setup_with_pointer_only_claude_md_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            (root / "AGENTS.md").write_text("# AGENTS\n", encoding="utf-8")
+            (root / "CLAUDE.md").write_text("@ AGENTS.md\n", encoding="utf-8")
+            result = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertFalse(result["migrated_from_claude_md"])
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertNotIn("CLAUDE.md", result["written"])
+
+    def test_uninstall_leaves_pointer_claude_md_and_migrated_agents_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            claude_content = "# 项目说明\n\n- 原有规则\n"
+            (root / "CLAUDE.md").write_text(claude_content, encoding="utf-8")
+            setup_cmd.run_setup(root, goal_text="目标")
+            setup_cmd.run_uninstall(root)
+            # AGENTS.md 保留迁移来的原有内容、只移除 ahac 区块
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text, claude_content)
+            # CLAUDE.md 指针文件原样保留，不删除不改写
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "@ AGENTS.md\n"
+            )
 
 
 class UninstallTest(unittest.TestCase):

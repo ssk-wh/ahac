@@ -4,9 +4,32 @@
 
 > 多 agent：Claude Code 用 `/ahac:issue`；Codex 等读取 `AGENTS.md` 的 agent 由用户指示（或按 `AGENTS.md` 约定）直接运行 `python .harness/scripts/ahac.py <子命令>`，plans/证据/经验流程完全一致，但无自动 hook 观测。
 
-## 1. 先建待办文档（再动手）
+## 0. 两种用法（只建档 vs 立即执行）
 
-路径 `plans/YYYYMMDD-简述.md`（如 `plans/20261230-启动崩溃.md`），固定格式与章节顺序：
+`/ahac:issue` 明确拆成两种用法，触发词写明时按用户意图选择：
+
+### 模式 A：只建档（登记待办，不执行）
+
+- 用法：`/ahac:issue 只建档 <描述>`，或用户说「只建待办 / 先登记，不执行 / 只记录 / 建个待办」。
+- 动作：**只**创建 `plans/YYYYMMDD-简述.md`（按第 1 节固定模板），`status` 置 `draft` 或 `in_progress`，写明已掌握的重现线索、当前状态与下一步；落盘即停。
+- 不做：不开始修复、不改代码、不跑 `ahac evidence add`、不置 `done`/`checked`、不归档。
+- 回执：告诉用户待办路径，以及继续方式 `/ahac:issue 继续 plans/<文件>` 或 `/ahac:issue 执行 <描述>`。
+
+### 模式 B：立即执行（建档后继续到验证/归档）
+
+- 用法：`/ahac:issue <描述>` 或 `/ahac:issue 执行 <描述>`；继续已有待办用 `/ahac:issue 继续 plans/<文件>`。
+- 动作：先按第 1 节建待办（或读取已有待办）→ 复现/证据（`ahac evidence add`）→ 定位并修复 → 修复后验证证据 → 置 `done` 后校验置 `checked`（固化非临时目录证据到 `.harness/ledger/evidence/` 或 `plans/<同名>/`）或无法实测置 `needs-manual-verify` → `ahac plans archive` → 按需沉淀经验。
+- 任一环节受阻（缺环境/需人工确认）如实置 `needs-manual-verify` 并在待办写明原因，不得伪造证据。
+
+### 判定规则
+
+- 用户明确说「只建档 / 只建待办 / 先登记 / 只记录 / 不执行」→ **模式 A 只建档**；
+- 其余 `/ahac:issue <描述>` 与「执行」「继续已有待办」→ 默认 **模式 B 立即执行**；
+- 命令参数形如 `/ahac:issue 继续 plans/<文件>` 时直接进入模式 B 续做该待办，不新建重复待办。
+
+## 1. 先建待办文档（固定格式）
+
+路径 `plans/YYYYMMDD-简述.md`（如 `plans/20261230-启动崩溃.md`），格式**固定**（模板 `templates/plans-todo.md`，不可增删字段/章节，校验器 `ahac plans check` 强制）：
 
 ```markdown
 ---
@@ -44,9 +67,10 @@ created: 2026-12-30
 
 校验规则（`ahac plans check` 会强制）：
 
-- frontmatter 必填 `type` / `status` / `priority` / `created`；`status` 取值 `draft` | `in_progress` | `needs-manual-verify` | `done` | `checked` | `aborted`（`type: bug` 时 `done`/`checked` 还需验证记录；`checked` 任意 type 还需固化校验证据）。
+- frontmatter **仅允许** `type` / `status` / `priority` / `created` 四字段，缺一不可、不得加未知字段（模板里的行内 `#` 指引注释允许）：`type` ∈ `bug|feature|chore|docs`；`status` ∈ `draft|in_progress|needs-manual-verify|done|checked|aborted`；`priority` ∈ `P0|P1|P2`；`created` 为真实日期 `YYYY-MM-DD`（`type: bug` 时 `done`/`checked` 还需验证记录；`checked` 任意 type 还需固化校验证据）。
 - H1 标题位于 frontmatter 之后、章节之前；章节固定且顺序固定：`背景` → `目标` → `设计` → `任务` → `验证` → `当前状态 / 下一步` → `进展`（`当前状态/下一步` 无空格等价）；不得出现未知章节或重复章节。
-- `进展` 章节每条非空行（列表项去掉 `- ` 后）必须以真实时间戳 `YYYY-MM-DD HH:MM:SS` 开头（如 `- 2026-12-30 10:05:12 已复现，见证据 ...`）；注释行 `<!-- ... -->` 与围栏代码块除外。
+- `任务` 章节至少一个复选项，非空行必须是复选项 `- [ ] 内容` 或 `- [x] 内容`（大写 `- [X]` 亦可；缩进续行允许）。
+- `进展` 章节至少一条记录，每条**顶格**以 `- YYYY-MM-DD HH:MM:SS ` 开头（时间戳须为真实日期时间，如 `- 2026-12-30 10:05:12 已复现，见证据 ...`）；缩进续行、注释行 `<!-- ... -->` 与围栏代码块除外。
 - `status: done`/`checked` 的 `type: bug` 待办必须有真实验证记录（见第 4 节），否则校验失败；`status: checked` 的任意 type 待办还必须固化校验证据且不得引用临时目录（见第 4、5 节），否则校验失败并拒绝归档。
 
 **分工边界**：待办文档只记录要做的事（任务清单、验证口径、状态与进展）；分析、设计、调研、报告等过程文档放项目 `docs/YYYYMMDD-简述.md`（非 md 附件随放 `docs/`），待办内用相对链接引用。不把过程文档塞进待办。
@@ -54,9 +78,9 @@ created: 2026-12-30
 ## 2. 实时更新
 
 - 每完成一步立刻勾选 `任务`（`- [x]`）。
-- 每个关键动作立刻在 `进展` 追加一行，行首取**系统真实时间** `YYYY-MM-DD HH:MM:SS`（不手写估算时间）。
+- 每个关键动作立刻在 `进展` 追加一行 `- YYYY-MM-DD HH:MM:SS 内容`（顶格 `- ` 开头，时间取**系统真实时间**，不手写估算时间）。
 - `当前状态 / 下一步` 始终反映此刻，保证任意时刻中断都能只读文档继续。
-- 改完可跑 `ahac plans check <file>` 校验格式。
+- 改完可跑 `ahac plans check <file>` 校验固定格式（字段/章节/复选项/进展行）。
 
 ## 3. 复现证据（不做假）
 

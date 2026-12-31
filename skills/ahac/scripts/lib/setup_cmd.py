@@ -8,8 +8,13 @@
   若去除 ahac hook 后与备份内容一致则整文件恢复备份。
 - `AGENTS.md`（跨 agent 通用指令文件，Claude Code / Codex 等均可读取）用
   `<!-- ahac:begin/end -->` 区块追加/替换；uninstall 移除区块并还原尾部换行。
-- 兼容旧安装：若 `CLAUDE.md` 仍含 ahac 区块，setup 会将其移除（必要时恢复/删除仅含区块的文件）
-  并迁移到 `AGENTS.md`；uninstall 也会处理旧 state 的 `claude_md_*` 键与 `CLAUDE.md` 残留区块。
+- `CLAUDE.md` → `AGENTS.md` 迁移：项目根已有 `CLAUDE.md` 时，setup 先确保其中除 ahac 区块与
+  `@ AGENTS.md` 指针之外的原有内容已原样保留在 `AGENTS.md`（不存在则连同 ahac 区块新建，
+  已包含则不重复追加），随后把 `CLAUDE.md` 内容改为固定指针 `@ AGENTS.md\\n`；不创建不存在的
+  `CLAUDE.md`。uninstall 只移除指令区块，不改写 `@ AGENTS.md` 指针文件。
+- 兼容旧安装：若 `CLAUDE.md` 仍含 ahac 区块，setup 同样把区块外原文迁移到 `AGENTS.md`、把
+  `CLAUDE.md` 改为 `@ AGENTS.md` 指针；uninstall 也会处理旧 state 的 `claude_md_*` 键与
+  `CLAUDE.md` 残留区块。
 """
 
 from __future__ import annotations
@@ -35,7 +40,9 @@ SETTINGS_REL = ".claude/settings.json"
 BACKUP_REL = ".claude/settings.json.ahac-bak"
 COMMAND_REL = ".claude/commands/ahac.md"
 AGENTS_MD = "AGENTS.md"
-CLAUDE_MD = "CLAUDE.md"  # 旧版指令文件：仅用于迁移与卸载旧安装
+CLAUDE_MD = "CLAUDE.md"  # 既有 Claude Code 指令文件：setup 迁移其内容到 AGENTS.md 并改为指针
+AGENTS_POINTER = "@ AGENTS.md\n"
+POINTER_LINE_RE = re.compile(r"^\s*@\s*AGENTS\.md\s*$")
 HOOK_EVENTS = ("Stop", "SessionEnd")
 REMINDER_HOOK_EVENTS = ("SessionStart",)
 ALL_HOOK_EVENTS = HOOK_EVENTS + REMINDER_HOOK_EVENTS
@@ -274,18 +281,11 @@ def _sub_block(old_text: str, block: str) -> str:
     return block + "\n"
 
 
-def _load_existing_setup_info(root_path: Path) -> Dict[str, Any]:
-    """读取已有 `.harness/state.json` 的 `setup` 字段（迁移旧安装时判断原文件是否 ahac 创建）。"""
-    state_path = root_path / HARNESS_REL / "state.json"
-    if not state_path.is_file():
-        return {}
-    try:
-        data = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if isinstance(data, dict) and isinstance(data.get("setup"), dict):
-        return data["setup"]
-    return {}
+def _claude_custom_content(text: str) -> str:
+    """提取 CLAUDE.md 中除 ahac 区块与 ``@ AGENTS.md`` 指针之外的原有内容。"""
+    cleaned = BLOCK_RE.sub("", text.lstrip("\ufeff"))
+    lines = [line for line in cleaned.splitlines() if not POINTER_LINE_RE.match(line)]
+    return "\n".join(lines).strip()
 
 
 def _setup_flag(
@@ -562,21 +562,31 @@ def run_setup(
         "settings_backup": BACKUP_REL,
     }
 
-    # 2.1) 旧安装迁移检测：CLAUDE.md 中是否仍残留 ahac 指令区块
-    legacy_setup_info = _load_existing_setup_info(root_path)
-    legacy_claude_path = root_path / CLAUDE_MD
-    legacy_has_block = False
-    if legacy_claude_path.is_file():
+    # 2.1) CLAUDE.md → AGENTS.md 迁移检测：
+    #      - 原有内容（除 ahac 区块与 `@ AGENTS.md` 指针之外）确保保留在 AGENTS.md；
+    #      - 已有 CLAUDE.md 一律简化为固定指针 `@ AGENTS.md`（不创建不存在的 CLAUDE.md）；
+    #      - 旧安装残留在 CLAUDE.md 的 ahac 区块同样按此迁移，不再单独删除文件。
+    claude_path = root_path / CLAUDE_MD
+    claude_text: Optional[str] = None
+    if claude_path.is_file():
         try:
-            legacy_text = legacy_claude_path.read_text(encoding="utf-8")
+            claude_text = claude_path.read_text(encoding="utf-8")
         except OSError:
-            legacy_text = ""
-        legacy_has_block = bool(BLOCK_RE.search(legacy_text))
-    result["migrated_from_claude_md"] = legacy_has_block
+            claude_text = None
+    legacy_has_block = bool(claude_text is not None and BLOCK_RE.search(claude_text))
+    claude_custom = _claude_custom_content(claude_text) if claude_text is not None else ""
+    claude_needs_pointer = claude_text is not None and claude_text != AGENTS_POINTER
+    claude_content_to_append = bool(claude_custom) and claude_custom not in old_agents
+    claude_migrated = claude_text is not None and (
+        legacy_has_block or bool(claude_custom) or claude_needs_pointer
+    )
+    result["migrated_from_claude_md"] = claude_migrated
 
     # 3) 生成物计划
     plan = _layout_plan(root_path, goal_text, setup_info, reminders=bool(reminders))
     planned_written = [rel for rel, _kind, _payload in plan] + [AGENTS_MD]
+    if claude_needs_pointer:
+        planned_written.append(CLAUDE_MD)
 
     if dry_run:
         config_changed, note = _sync_existing_config(
@@ -588,9 +598,14 @@ def run_setup(
         if state_note:
             result["notes"].append(state_note)
         result["state_migrated"] = bool(state_changed)
-        if legacy_has_block:
+        if claude_content_to_append or legacy_has_block:
             result["notes"].append(
-                "（dry-run）检测到 CLAUDE.md 中残留 ahac 指令区块，正式 setup 时会移除并迁移至 AGENTS.md"
+                "（dry-run）检测到 CLAUDE.md 含需迁移内容（或旧 ahac 指令区块），"
+                "正式 setup 时会把原有内容迁移至 AGENTS.md，并把 CLAUDE.md 改为 `@ AGENTS.md` 指针"
+            )
+        elif claude_needs_pointer:
+            result["notes"].append(
+                "（dry-run）正式 setup 时会把 CLAUDE.md 内容改为 `@ AGENTS.md` 指针"
             )
         result["config_changed"] = bool(config_changed)
         result["written"] = sorted(planned_written)
@@ -661,27 +676,39 @@ def run_setup(
     for rel_dir in ("plans", "plans/已归档", "docs"):
         (root_path / rel_dir).mkdir(parents=True, exist_ok=True)
 
-    # 6) AGENTS.md 指令区块（替换不重复）
+    # 6) AGENTS.md 指令区块（替换不重复）；若 CLAUDE.md 有原有内容且 AGENTS.md 尚未包含，
+    #    先原样追加到 AGENTS.md 再写入 ahac 区块。
+    agents_base = old_agents
+    if claude_content_to_append:
+        base = old_agents.rstrip("\n")
+        agents_base = (
+            base + "\n\n" + claude_custom + "\n" if base else claude_custom + "\n"
+        )
     block = _agents_block()
-    if agents_existed:
-        _write_text(agents_path, _sub_block(old_agents, block))
+    if agents_existed or agents_base:
+        _write_text(agents_path, _sub_block(agents_base, block))
     else:
         _write_text(agents_path, block + "\n")
     ensured.append(AGENTS_MD)
 
-    # 6.1) 旧安装迁移：移除 CLAUDE.md 中残留的 ahac 区块（必要时恢复尾部换行或删除文件）
-    if legacy_has_block:
-        outcome = _strip_ahac_block(
-            legacy_claude_path,
-            legacy_setup_info,
-            created_keys=("claude_md_created",),
-            existed_keys=("claude_md_existed",),
-            trailing_keys=("claude_md_trailing_newline",),
-        )
-        if outcome == "deleted":
-            result["notes"].append("已移除 CLAUDE.md 中的 ahac 指令区块（文件仅含区块，已删除）并迁移至 AGENTS.md")
-        elif outcome == "removed":
-            result["notes"].append("已将 CLAUDE.md 中的 ahac 指令区块迁移至 AGENTS.md（原文保留）")
+    # 6.1) CLAUDE.md 内容迁移为固定指针 `@ AGENTS.md`（原内容已在上面保留至 AGENTS.md）
+    if claude_needs_pointer:
+        try:
+            _write_text(claude_path, AGENTS_POINTER)
+            ensured.append(CLAUDE_MD)
+            if claude_content_to_append:
+                result["notes"].append(
+                    "已将 CLAUDE.md 原有内容迁移至 AGENTS.md，CLAUDE.md 改为 `@ AGENTS.md` 指针"
+                )
+            elif legacy_has_block:
+                result["notes"].append(
+                    "已移除 CLAUDE.md 中的 ahac 指令区块并迁移至 AGENTS.md，"
+                    "CLAUDE.md 改为 `@ AGENTS.md` 指针"
+                )
+            else:
+                result["notes"].append("CLAUDE.md 已改为 `@ AGENTS.md` 指针")
+        except OSError as exc:
+            result["notes"].append("更新 CLAUDE.md 为 `@ AGENTS.md` 指针失败: {}".format(exc))
 
     result["written"] = sorted(ensured)
     result["skipped"] = sorted(skipped)
@@ -943,7 +970,10 @@ def _format_setup_summary(result: Dict[str, Any]) -> str:
     for note in result.get("notes") or []:
         lines.append("说明: {}".format(note))
     if result.get("migrated_from_claude_md") and not result.get("dry_run"):
-        lines.append("迁移: CLAUDE.md 中的 ahac 指令区块已移除并迁移至 AGENTS.md")
+        lines.append(
+            "迁移: CLAUDE.md 原有内容/ahac 指令区块已迁移至 AGENTS.md，"
+            "CLAUDE.md 已改为 `@ AGENTS.md` 指针"
+        )
     lines.append(
         "下一步: 查看 .harness/goal.md，按需修改；Claude Code 用户触发 /ahac evolve 开始使用，"
         "Codex 等 agent 直接运行 python .harness/scripts/ahac.py <命令>。"
