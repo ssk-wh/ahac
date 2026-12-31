@@ -6,7 +6,7 @@
     python install.py [--target PATH] --uninstall [--dry-run]
 
 - ``--target`` 默认 ``~/.claude/skills/ahac``（expanduser）。
-- 安装拷贝：``SKILL.md``、``README.md``、``references/``、``scripts/``、``templates/``；
+- 安装拷贝：``SKILL.md``、``README.md``、``LICENSE``、``references/``、``scripts/``、``templates/``；
   排除 ``__pycache__``、``*.pyc``/``*.pyo``、``tests/`` 与 ``install.py`` 本身。
 - 仅当目标目录不存在、为空或通过 ahac 身份校验（``SKILL.md`` frontmatter ``name: ahac``
   且存在 ``scripts/ahac.py``）时才替换；否则报错中止，不删除或修改无关目录。
@@ -29,7 +29,7 @@ from typing import List, Optional, Tuple
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_TARGET = "~/.claude/skills/ahac"
-COPY_ENTRIES = ("SKILL.md", "README.md", "references", "scripts", "templates")
+COPY_ENTRIES = ("SKILL.md", "README.md", "LICENSE", "references", "scripts", "templates")
 IGNORE_PATTERNS = ("__pycache__", "*.pyc", "*.pyo")
 
 

@@ -69,7 +69,7 @@ HANDLERS["hook"] = observe_mod.run_hook_cli
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ahac", description="AI harness auto crate 命令行工具")
+    parser = argparse.ArgumentParser(prog="ahac", description="ahac 命令行工具")
     parser.add_argument("--root", default=None, help="项目根目录（默认自动向上查找 .harness/ 或 .git/）")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     sub = parser.add_subparsers(dest="command", metavar="<cmd>")

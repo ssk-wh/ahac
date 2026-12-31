@@ -1,4 +1,4 @@
-# ahac（AI harness auto crate）
+# ahac
 
 ahac 是一套面向编程项目的**自我迭代 harness skill**：为项目补齐「轻观测 hook + 显式进化命令 + 度量台账」，让 AI 协作过程中的摩擦信号被记录、改进带证据可回滚、经验可沉淀复用，并按指标验证效果。
 
@@ -10,9 +10,29 @@ ahac 是一套面向编程项目的**自我迭代 harness skill**：为项目补
 
 > 详细协议与数据结构见 [SKILL.md](SKILL.md) 与 `references/`。
 
-## 安装
+## 最简单的安装方式（3 步）
 
-安装脚本把 skill 包复制到 Claude Code skills 目录：
+只需要 git 一条命令，把本仓库克隆到 Claude Code 的 skills 目录：
+
+**Windows（PowerShell）**
+
+```powershell
+git clone https://github.com/ssk-wh/ahac.git "$env:USERPROFILE\.claude\skills\ahac"
+```
+
+**macOS / Linux**
+
+```bash
+git clone https://github.com/ssk-wh/ahac.git ~/.claude/skills/ahac
+```
+
+然后重开 Claude Code（或新开一个会话），输入 `/ahac help` 能看到命令列表就装好了。以后更新只需在该目录执行 `git pull`。
+
+> 没有 git？在 GitHub 页面点 **Code → Download ZIP**，解压后把整个文件夹改名为 `ahac` 放到 `~/.claude/skills/ahac`（即该目录里能直接看到 `SKILL.md`），效果相同。
+
+## 安装（脚本方式 / 自定义目录 / 卸载）
+
+也可以使用安装脚本把 skill 包复制到 Claude Code skills 目录：
 
 ```bash
 python install.py                      # 默认安装到 ~/.claude/skills/ahac
@@ -21,7 +41,7 @@ python install.py --dry-run            # 只打印计划，不写盘
 python install.py --uninstall          # 卸载（删除目标目录；目标不存在时幂等）
 ```
 
-- 拷贝内容：`SKILL.md`、`README.md`、`references/`、`scripts/`、`templates/`；不拷贝 `tests/` 与 `install.py`，跳过 `__pycache__`/`*.pyc`。
+- 拷贝内容：`SKILL.md`、`README.md`、`LICENSE`、`references/`、`scripts/`、`templates/`；不拷贝 `tests/` 与 `install.py`，跳过 `__pycache__`/`*.pyc`。
 - 目标目录已存在时先做 ahac 身份校验：仅当 `SKILL.md` frontmatter `name: ahac` 且存在 `scripts/ahac.py` 才视为 ahac skill，否则（包括其它 skill 目录）拒绝安装与 `--uninstall`，不改动该目录；替换采用「旧目录移入临时备份 → 新目录就位 → 成功后才删备份/失败恢复」的原子流程，符号链接目标只操作链接本身。
 - 安装后重启 / 新开 Claude Code 会话即可使用 skill `ahac` 与 `/ahac` 命令。
 
@@ -67,6 +87,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 code/ahac/
 ├── SKILL.md                 # skill 入口：模式路由与硬规则
 ├── README.md                # 本说明
+├── LICENSE                  # LGPL-3.0 许可证
 ├── install.py               # 安装/卸载到 ~/.claude/skills/ahac
 ├── references/              # 协议与参考文档（setup/evolve/issue/capabilities/experience/metrics/value/patterns/schemas/self-learning）
 ├── scripts/
@@ -105,3 +126,7 @@ docs/              # 设计文档与迭代报告
 - **待办放 `plans/`**：固定章节顺序，进展行首带真实时间戳；生命周期 `draft` → `in_progress` → `done`（等待校验，不归档）→ `checked`（已校验通过，需固化校验证据到持久位置，禁止临时目录）→ 归档；`checked`/`aborted` 由 `ahac plans archive` 归档；无法实测置 `needs-manual-verify`（不归档）。
 - **只改项目内文件**：全局 `~/.claude` 只读（安装脚本仅写目标 skill 目录）；不修改与目标无关的产品代码与业务逻辑；未经用户明确要求不 commit/push。
 - **不写密钥/凭据**：台账、经验、规则、证据与文档中不得写入密码、令牌或凭据；观测 hook 只记录聚合计数与脱敏指纹。
+
+## 许可证
+
+本项目以 **LGPL-3.0** 开源免费使用，见 [LICENSE](LICENSE)。欢迎自由使用、修改与分发；修改后再分发请遵循 LGPL-3.0 条款。
