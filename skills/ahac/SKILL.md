@@ -40,6 +40,8 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 
 数据结构、台账字段与标记常量见 [references/schemas.md](references/schemas.md)。
 
+**每个命令的适用场景、输入与实际发生的变化，见 [references/commands-guide.md](references/commands-guide.md)。**
+
 ## 命令速查（`/ahac:help` 输出内容）
 
 | 命令 | 一句话作用 | 是否改文件 |

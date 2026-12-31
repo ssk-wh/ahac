@@ -8,7 +8,7 @@ ahac 的目标是：**一键帮助用户搭建适合所选项目的 harness 工�
 2. **显式进化命令**：用户在需要时触发 `/ahac:<命令>`（如 `/ahac:evolve`、`/ahac:issue`、`/ahac:experience`、`/ahac:report`、`/ahac:revert`、`/ahac:uninstall` 等，输入 `/ahac:` 有补全；兼容旧 `/ahac <子命令>`），按 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
 3. **证据与回滚**：所有改进带证据、带快照可回滚；卸载后项目恢复原样。
 
-> 详细协议与数据结构见 [SKILL.md](SKILL.md) 与 `references/`。
+> 详细协议与数据结构见 [SKILL.md](SKILL.md) 与 `references/`；**每个命令在什么场景用、会发生什么，见 [命令使用场景指南](skills/ahac/references/commands-guide.md)**。
 
 ## 安装
 

@@ -28,6 +28,7 @@ REFERENCE_FILES = [
     "self-learning.md",
     "patterns.md",
     "schemas.md",
+    "commands-guide.md",
 ]
 
 
