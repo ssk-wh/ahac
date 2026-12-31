@@ -19,4 +19,4 @@ description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolv
 - `revert <imp_id>`：按快照回滚某项改进（文件漂移默认拒绝，`--force` 覆盖）。
 - `uninstall [--revert-all] [--purge]`：移除 ahac 注入的 hooks 与指令区块；默认保留台账与改进。
 
-约束：只在用户触发时执行；不自动 git commit / push；不修改与目标无关的产品代码。
+约束：只在用户触发时执行；不自动 git commit / push；不修改与目标无关的产品代码。本命令（`.claude/commands/ahac.md`）为 Claude Code 入口；Codex 等其它 agent 读取项目根 `AGENTS.md` 的 ahac 区块并直接运行 `python .harness/scripts/ahac.py <子命令>`。

@@ -61,9 +61,10 @@ def _read_jsonl(path: Path) -> list:
 
 
 def _make_fixture(root: Path) -> dict:
-    """创建临时 python 项目（含既有 CLAUDE.md/settings.json/pytest 线索）。"""
+    """创建临时 python 项目（含既有 AGENTS.md/CLAUDE.md、settings.json、pytest 线索）。"""
     make_project(root)
-    claude_md = "# Fixture 项目\n\n既有项目约定：保持测试通过。\n"
+    agents_md = "# Fixture AGENTS\n\n既有项目约定：保持测试通过。\n"
+    claude_md = "# Fixture 项目\n\n既有 CLAUDE.md 说明（不写入 ahac 区块）。\n"
     settings = {
         "model": "fixture-model",
         "hooks": {
@@ -75,6 +76,7 @@ def _make_fixture(root: Path) -> dict:
             ]
         },
     }
+    _write_text(root / "AGENTS.md", agents_md)
     _write_text(root / "CLAUDE.md", claude_md)
     _write_text(root / "README.md", "# ahac fixture 项目\n")
     _write_text(
@@ -89,7 +91,7 @@ def _make_fixture(root: Path) -> dict:
         root / ".claude" / "settings.json",
         json.dumps(settings, ensure_ascii=False, indent=2) + "\n",
     )
-    return {"claude_md": claude_md, "settings": settings}
+    return {"agents_md": agents_md, "claude_md": claude_md, "settings": settings}
 
 
 def _write_transcript(path: Path) -> Path:
@@ -260,10 +262,20 @@ class E2EFixtureTest(unittest.TestCase):
                 (root / ".claude" / "settings.json.ahac-bak").read_text(encoding="utf-8")
             )
             self.assertEqual(backup, fixture["settings"])
-            claude_text = (root / "CLAUDE.md").read_text(encoding="utf-8")
-            self.assertIn(fixture["claude_md"].strip(), claude_text)
-            self.assertIn("<!-- ahac:begin -->", claude_text)
-            self.assertIn("<!-- ahac:end -->", claude_text)
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertTrue(agents_text.startswith(fixture["agents_md"]))
+            self.assertIn("<!-- ahac:begin -->", agents_text)
+            self.assertIn("<!-- ahac:end -->", agents_text)
+            self.assertIn("Codex", agents_text)
+            # CLAUDE.md 既有内容不被改写（新安装只写 AGENTS.md）
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), fixture["claude_md"]
+            )
+            state_res = json.loads(
+                (root / ".harness" / "state.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(state_res["setup"]["agents_md_existed"])
+            self.assertFalse(state_res["setup"]["agents_md_created"])
             goal_md = (root / ".harness" / "goal.md").read_text(encoding="utf-8")
             self.assertIn(goal, goal_md)
 
@@ -539,6 +551,7 @@ class E2EFixtureTest(unittest.TestCase):
             )
             self.assertEqual(restored_settings, fixture["settings"])
             self.assertFalse((root / ".claude" / "settings.json.ahac-bak").exists())
+            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), fixture["agents_md"])
             self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), fixture["claude_md"])
             self.assertFalse((root / ".claude" / "commands" / "ahac.md").exists())
             self.assertTrue((root / ".harness" / "goal.md").is_file())

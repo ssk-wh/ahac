@@ -1,6 +1,6 @@
 # 能力 skill：识别、复用优先、生成与实测（`/ahac capabilities`）
 
-目标：为项目识别 build / run / debug / test 四类能力，优先复用已有 skill，缺失才生成项目能力 skill，并用真实执行证据区分 verified / inferred。
+目标：为项目识别 build / run / debug / test 四类能力，优先复用已有 skill，缺失才生成项目能力 skill，并用真实执行证据区分 verified / inferred。Claude Code 用 `/ahac:capabilities` 触发；Codex 等读取 `AGENTS.md` 的 agent 由用户指示直接运行 `python .harness/scripts/ahac.py capabilities [--verify]`，识别与实测逻辑一致。
 
 ## 1. 识别（不臆造命令）
 

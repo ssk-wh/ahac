@@ -100,7 +100,12 @@ class DocsContractTests(unittest.TestCase):
             "能力 skill 复用": ("复用",),
             "只改项目内文件": ("项目内文件",),
             "不自动 git commit": ("git commit",),
-            "前期仅 Claude Code": ("Claude Code",),
+            "多 agent 支持（AGENTS.md/Codex）": (
+                "AGENTS.md",
+                "Codex",
+                "Claude Code",
+                "自包含 CLI",
+            ),
             "中文与 --json": ("中文", "--json"),
             "不写密钥": ("密钥", "凭据"),
         }
@@ -190,7 +195,7 @@ class DocsContractTests(unittest.TestCase):
 
     def test_key_protocol_docs_content(self) -> None:
         checks = {
-            "setup-protocol.md": ["--dry-run", "--force", "--revert-all", "--purge", "ahac setup"],
+            "setup-protocol.md": ["--dry-run", "--force", "--revert-all", "--purge", "ahac setup", "AGENTS.md", "Codex"],
             "evolve-protocol.md": ["/ahac evolve", "ahac apply", "ahac verify", "ahac revert", "ahac plans archive", "ahac value recheck"],
             "issue-protocol.md": ["plans/", "ahac evidence add", "ahac plans check", "ahac plans archive", "YYYY-MM-DD HH:MM:SS", "needs-manual-verify"],
             "capabilities.md": ["ahac capabilities", "--verify", "<!-- ahac:generated -->", "capability-manifest.json"],

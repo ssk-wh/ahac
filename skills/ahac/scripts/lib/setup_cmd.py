@@ -6,7 +6,10 @@
   `settings.json.ahac-bak`（已有备份不覆盖）；JSON 解析失败则整体中止、不写任何文件。
 - hook 条目带 `"ahac": true` 标识，重复 setup 去重；uninstall 按标识精确移除，
   若去除 ahac hook 后与备份内容一致则整文件恢复备份。
-- `CLAUDE.md` 用 `<!-- ahac:begin/end -->` 区块追加/替换；uninstall 移除区块并还原尾部换行。
+- `AGENTS.md`（跨 agent 通用指令文件，Claude Code / Codex 等均可读取）用
+  `<!-- ahac:begin/end -->` 区块追加/替换；uninstall 移除区块并还原尾部换行。
+- 兼容旧安装：若 `CLAUDE.md` 仍含 ahac 区块，setup 会将其移除（必要时恢复/删除仅含区块的文件）
+  并迁移到 `AGENTS.md`；uninstall 也会处理旧 state 的 `claude_md_*` 键与 `CLAUDE.md` 残留区块。
 """
 
 from __future__ import annotations
@@ -31,7 +34,8 @@ CONFIG_REL = ".harness/config.json"
 SETTINGS_REL = ".claude/settings.json"
 BACKUP_REL = ".claude/settings.json.ahac-bak"
 COMMAND_REL = ".claude/commands/ahac.md"
-CLAUDE_MD = "CLAUDE.md"
+AGENTS_MD = "AGENTS.md"
+CLAUDE_MD = "CLAUDE.md"  # 旧版指令文件：仅用于迁移与卸载旧安装
 HOOK_EVENTS = ("Stop", "SessionEnd")
 REMINDER_HOOK_EVENTS = ("SessionStart",)
 ALL_HOOK_EVENTS = HOOK_EVENTS + REMINDER_HOOK_EVENTS
@@ -242,9 +246,9 @@ def _default_state(setup_info: Dict[str, Any]) -> Dict[str, Any]:
     }
     state["setup"].update(
         {
-            "claude_md_created": False,
-            "claude_md_existed": False,
-            "claude_md_trailing_newline": True,
+            "agents_md_created": False,
+            "agents_md_existed": False,
+            "agents_md_trailing_newline": True,
             "settings_backup": BACKUP_REL,
         }
     )
@@ -258,8 +262,8 @@ def _goal_text(root: Path, goal_text: Optional[str]) -> str:
     return template.replace("{{project}}", root.name).replace("{{goal}}", goal)
 
 
-def _claude_block() -> str:
-    return _read_template("claude-block.md").strip("\n")
+def _agents_block() -> str:
+    return _read_template("agents-block.md").strip("\n")
 
 
 def _sub_block(old_text: str, block: str) -> str:
@@ -268,6 +272,68 @@ def _sub_block(old_text: str, block: str) -> str:
     if base:
         return base + "\n\n" + block + "\n"
     return block + "\n"
+
+
+def _load_existing_setup_info(root_path: Path) -> Dict[str, Any]:
+    """读取已有 `.harness/state.json` 的 `setup` 字段（迁移旧安装时判断原文件是否 ahac 创建）。"""
+    state_path = root_path / HARNESS_REL / "state.json"
+    if not state_path.is_file():
+        return {}
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if isinstance(data, dict) and isinstance(data.get("setup"), dict):
+        return data["setup"]
+    return {}
+
+
+def _setup_flag(
+    setup_info: Dict[str, Any], keys: Tuple[str, ...], default: Any
+) -> Any:
+    """按 keys 顺序读取首个非 None 的状态键（用于 agents_md_* 与旧 claude_md_* 键回退）。"""
+    for key in keys:
+        if key in setup_info and setup_info[key] is not None:
+            return setup_info[key]
+    return default
+
+
+def _strip_ahac_block(
+    path: Path,
+    setup_info: Dict[str, Any],
+    created_keys: Tuple[str, ...],
+    existed_keys: Tuple[str, ...],
+    trailing_keys: Tuple[str, ...],
+) -> Optional[str]:
+    """移除指令文件中的 ahac 区块。
+
+    返回 ``"removed"``（文件保留并还原区块外内容/尾部换行）、``"deleted"``（仅含区块且由
+    ahac 创建，删除文件）或 ``None``（文件不存在 / 无区块 / 不可读）。
+    """
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if not BLOCK_RE.search(text):
+        return None
+    new_text = BLOCK_RE.sub("", text)
+    if new_text.strip():
+        stripped = new_text.rstrip("\n")
+        trailing = bool(_setup_flag(setup_info, trailing_keys, True))
+        _write_text(path, stripped + ("\n" if trailing else ""))
+        return "removed"
+    created = bool(_setup_flag(setup_info, created_keys, False))
+    existed = bool(_setup_flag(setup_info, existed_keys, True))
+    if created or not existed:
+        try:
+            path.unlink()
+            return "deleted"
+        except OSError:
+            return "removed"
+    _write_text(path, "")
+    return "removed"
 
 
 # ---------------------------------------------------------------------------
@@ -388,6 +454,50 @@ def _layout_plan(
     return plan
 
 
+def _sync_state_setup(
+    root_path: Path, setup_info: Dict[str, Any], dry_run: bool
+) -> Tuple[bool, Optional[str]]:
+    """把旧版 `state.setup` 的 `claude_md_*` 键迁移为 `agents_md_*`（幂等）。
+
+    - 已有 `agents_md_*` 键时保留其原值（不因重跑 setup 覆盖「是否由 ahac 创建」的原始记录）；
+    - 旧 key 存在且无 agents key 时，移除旧 key 并用本次 setup 计算的 AGENTS.md 状态补齐；
+    - 新生成的 state 已带 agents key，不改写。
+    """
+    state_path = root_path / HARNESS_REL / "state.json"
+    if not state_path.is_file():
+        return False, None
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, "已有 .harness/state.json 解析失败，保持原样未迁移 setup 状态键: {}".format(exc)
+    if not isinstance(data, dict) or not isinstance(data.get("setup"), dict):
+        return False, None
+    old = data["setup"]
+    legacy_keys = ("claude_md_created", "claude_md_existed", "claude_md_trailing_newline")
+    agent_keys = ("agents_md_created", "agents_md_existed", "agents_md_trailing_newline")
+    has_agents = any(key in old for key in agent_keys)
+    has_legacy = any(key in old for key in legacy_keys)
+    if not has_legacy:
+        return False, None
+    updated = copy.deepcopy(data)
+    new_setup = updated["setup"]
+    for key in legacy_keys:
+        new_setup.pop(key, None)
+    if not has_agents:
+        new_setup.update(setup_info)
+    else:
+        for key in agent_keys:
+            if key not in new_setup and key in setup_info:
+                new_setup[key] = setup_info[key]
+    if dry_run:
+        return True, None
+    try:
+        ledger.write_json_atomic(state_path, updated)
+    except OSError as exc:
+        return False, "更新 .harness/state.json 失败，保持原样: {}".format(exc)
+    return True, None
+
+
 def run_setup(
     root: Path,
     goal_text: Optional[str] = None,
@@ -412,6 +522,8 @@ def run_setup(
         "settings_ok": True,
         "dry_run": bool(dry_run),
         "config_changed": False,
+        "state_migrated": False,
+        "migrated_from_claude_md": False,
         "notes": [],
         "error": "",
     }
@@ -433,26 +545,38 @@ def run_setup(
     settings_changed = merged_data != settings_data
     hooks_added = changed_events if settings_changed else []
 
-    # 2) CLAUDE.md 状态（是否由 ahac 新建 / 原尾部换行）
-    claude_path = root_path / CLAUDE_MD
-    claude_existed = claude_path.is_file()
-    old_claude = ""
-    if claude_existed:
+    # 2) AGENTS.md 状态（是否由 ahac 新建 / 原尾部换行）
+    agents_path = root_path / AGENTS_MD
+    agents_existed = agents_path.is_file()
+    old_agents = ""
+    if agents_existed:
         try:
-            old_claude = claude_path.read_text(encoding="utf-8")
+            old_agents = agents_path.read_text(encoding="utf-8")
         except OSError:
-            old_claude = ""
-    trailing_newline = True if not old_claude else old_claude.endswith("\n")
+            old_agents = ""
+    trailing_newline = True if not old_agents else old_agents.endswith("\n")
     setup_info = {
-        "claude_md_created": not claude_existed,
-        "claude_md_existed": claude_existed,
-        "claude_md_trailing_newline": trailing_newline,
+        "agents_md_created": not agents_existed,
+        "agents_md_existed": agents_existed,
+        "agents_md_trailing_newline": trailing_newline,
         "settings_backup": BACKUP_REL,
     }
 
+    # 2.1) 旧安装迁移检测：CLAUDE.md 中是否仍残留 ahac 指令区块
+    legacy_setup_info = _load_existing_setup_info(root_path)
+    legacy_claude_path = root_path / CLAUDE_MD
+    legacy_has_block = False
+    if legacy_claude_path.is_file():
+        try:
+            legacy_text = legacy_claude_path.read_text(encoding="utf-8")
+        except OSError:
+            legacy_text = ""
+        legacy_has_block = bool(BLOCK_RE.search(legacy_text))
+    result["migrated_from_claude_md"] = legacy_has_block
+
     # 3) 生成物计划
     plan = _layout_plan(root_path, goal_text, setup_info, reminders=bool(reminders))
-    planned_written = [rel for rel, _kind, _payload in plan] + [CLAUDE_MD]
+    planned_written = [rel for rel, _kind, _payload in plan] + [AGENTS_MD]
 
     if dry_run:
         config_changed, note = _sync_existing_config(
@@ -460,6 +584,14 @@ def run_setup(
         )
         if note:
             result["notes"].append(note)
+        state_changed, state_note = _sync_state_setup(root_path, setup_info, dry_run=True)
+        if state_note:
+            result["notes"].append(state_note)
+        result["state_migrated"] = bool(state_changed)
+        if legacy_has_block:
+            result["notes"].append(
+                "（dry-run）检测到 CLAUDE.md 中残留 ahac 指令区块，正式 setup 时会移除并迁移至 AGENTS.md"
+            )
         result["config_changed"] = bool(config_changed)
         result["written"] = sorted(planned_written)
         result["hooks_added"] = sorted(hooks_added)
@@ -517,19 +649,39 @@ def run_setup(
     if config_changed and CONFIG_REL in skipped:
         skipped.remove(CONFIG_REL)
 
+    # 5.2) 已有 state.json：把旧版 claude_md_* setup 键迁移为 agents_md_*（保留其余字段）
+    state_changed, state_note = _sync_state_setup(root_path, setup_info, dry_run=False)
+    result["state_migrated"] = bool(state_changed)
+    if state_note:
+        result["notes"].append(state_note)
+    if state_changed and ".harness/state.json" in skipped:
+        skipped.remove(".harness/state.json")
+
     # 需要时创建基础目录
     for rel_dir in ("plans", "plans/已归档", "docs"):
         (root_path / rel_dir).mkdir(parents=True, exist_ok=True)
 
-    # 6) CLAUDE.md 指令区块（替换不重复）
-    block = _claude_block()
-    if claude_existed:
-        new_claude_text = _sub_block(old_claude, block)
-        _write_text(claude_path, new_claude_text)
+    # 6) AGENTS.md 指令区块（替换不重复）
+    block = _agents_block()
+    if agents_existed:
+        _write_text(agents_path, _sub_block(old_agents, block))
     else:
-        _write_text(claude_path, block + "\n")
+        _write_text(agents_path, block + "\n")
+    ensured.append(AGENTS_MD)
 
-    ensured.append(CLAUDE_MD)
+    # 6.1) 旧安装迁移：移除 CLAUDE.md 中残留的 ahac 区块（必要时恢复尾部换行或删除文件）
+    if legacy_has_block:
+        outcome = _strip_ahac_block(
+            legacy_claude_path,
+            legacy_setup_info,
+            created_keys=("claude_md_created",),
+            existed_keys=("claude_md_existed",),
+            trailing_keys=("claude_md_trailing_newline",),
+        )
+        if outcome == "deleted":
+            result["notes"].append("已移除 CLAUDE.md 中的 ahac 指令区块（文件仅含区块，已删除）并迁移至 AGENTS.md")
+        elif outcome == "removed":
+            result["notes"].append("已将 CLAUDE.md 中的 ahac 指令区块迁移至 AGENTS.md（原文保留）")
 
     result["written"] = sorted(ensured)
     result["skipped"] = sorted(skipped)
@@ -643,36 +795,43 @@ def _uninstall_settings(root_path: Path, result: Dict[str, Any]) -> None:
             ledger.write_json_atomic(settings_path, data)
 
 
-def _uninstall_claude_md(root_path: Path, setup_info: Dict[str, Any], result: Dict[str, Any]) -> None:
-    claude_path = root_path / CLAUDE_MD
-    if not claude_path.is_file():
-        return
-    try:
-        text = claude_path.read_text(encoding="utf-8")
-    except OSError:
-        return
-    if not BLOCK_RE.search(text):
-        return
-    result["block_removed"] = True
-    new_text = BLOCK_RE.sub("", text)
-    if new_text.strip():
-        # 还原区块外的原文（含尾部换行）
-        stripped = new_text.rstrip("\n")
-        if setup_info.get("claude_md_trailing_newline", True):
-            new_text = stripped + "\n"
-        else:
-            new_text = stripped
-        _write_text(claude_path, new_text)
-        return
-    # 移除区块后只剩空白：由 ahac 创建或无原始内容则删除
-    if setup_info.get("claude_md_created") or not setup_info.get("claude_md_existed"):
-        try:
-            claude_path.unlink()
-            result["claude_md_removed"] = True
-        except OSError:
-            pass
-    else:
-        _write_text(claude_path, "")
+def _uninstall_instruction_files(
+    root_path: Path, setup_info: Dict[str, Any], result: Dict[str, Any]
+) -> None:
+    """移除 AGENTS.md（新版）与 CLAUDE.md（旧版安装残留）中的 ahac 指令区块。
+
+    状态键优先读 `agents_md_*`，旧安装只有 `claude_md_*` 时自动回退；两文件都尝试处理以兼容
+    旧安装与手工迁移遗留。
+    """
+    targets = (
+        (
+            root_path / AGENTS_MD,
+            ("agents_md_created", "claude_md_created"),
+            ("agents_md_existed", "claude_md_existed"),
+            ("agents_md_trailing_newline", "claude_md_trailing_newline"),
+            "agents_md_removed",
+            AGENTS_MD,
+        ),
+        (
+            root_path / CLAUDE_MD,
+            ("claude_md_created",),
+            ("claude_md_existed",),
+            ("claude_md_trailing_newline",),
+            "claude_md_removed",
+            CLAUDE_MD,
+        ),
+    )
+    for path, created_keys, existed_keys, trailing_keys, removed_key, label in targets:
+        outcome = _strip_ahac_block(
+            path, setup_info, created_keys, existed_keys, trailing_keys
+        )
+        if outcome is None:
+            continue
+        result["block_removed"] = True
+        result.setdefault("blocks_removed", []).append(label)
+        if outcome == "deleted":
+            result[removed_key] = True
+            result.setdefault("files_removed", []).append(label)
 
 
 def run_uninstall(
@@ -691,7 +850,10 @@ def run_uninstall(
         "backup": None,
         "backup_removed": False,
         "block_removed": False,
+        "agents_md_removed": False,
         "claude_md_removed": False,
+        "blocks_removed": [],
+        "files_removed": [],
         "command_removed": False,
         "harness_removed": False,
         "reverted": [],
@@ -707,7 +869,7 @@ def run_uninstall(
         _run_revert_all(root_path, result)
 
     _uninstall_settings(root_path, result)
-    _uninstall_claude_md(root_path, setup_info, result)
+    _uninstall_instruction_files(root_path, setup_info, result)
 
     cmd_path = root_path / COMMAND_REL
     if cmd_path.is_file():
@@ -780,7 +942,12 @@ def _format_setup_summary(result: Dict[str, Any]) -> str:
         )
     for note in result.get("notes") or []:
         lines.append("说明: {}".format(note))
-    lines.append("下一步: 查看 .harness/goal.md，按需修改；用户触发 /ahac evolve 开始使用。")
+    if result.get("migrated_from_claude_md") and not result.get("dry_run"):
+        lines.append("迁移: CLAUDE.md 中的 ahac 指令区块已移除并迁移至 AGENTS.md")
+    lines.append(
+        "下一步: 查看 .harness/goal.md，按需修改；Claude Code 用户触发 /ahac evolve 开始使用，"
+        "Codex 等 agent 直接运行 python .harness/scripts/ahac.py <命令>。"
+    )
     return "\n".join(lines)
 
 
@@ -797,10 +964,16 @@ def _format_uninstall_summary(result: Dict[str, Any]) -> str:
         lines.append("settings.json 已整文件恢复为接入前备份")
     if result.get("settings_removed"):
         lines.append("settings.json 由 ahac 创建且已为空，已移除")
+    blocks = result.get("blocks_removed") or (["CLAUDE.md"] if result.get("claude_md_removed") else [])
     if result.get("block_removed"):
-        lines.append("已移除 CLAUDE.md 中的 ahac 指令区块")
-    if result.get("claude_md_removed"):
-        lines.append("CLAUDE.md 仅含 ahac 区块，已移除文件")
+        lines.append("已移除 {} 中的 ahac 指令区块".format("、".join(blocks) or "指令文件"))
+    files_removed = list(result.get("files_removed") or [])
+    if result.get("agents_md_removed") and "AGENTS.md" not in files_removed:
+        files_removed.insert(0, "AGENTS.md")
+    if result.get("claude_md_removed") and "CLAUDE.md" not in files_removed:
+        files_removed.append("CLAUDE.md")
+    if files_removed:
+        lines.append("{} 仅含 ahac 区块，已移除文件".format("、".join(files_removed)))
     if result.get("command_removed"):
         lines.append("已移除 .claude/commands/ahac.md")
     if result.get("harness_removed"):

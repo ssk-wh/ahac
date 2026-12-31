@@ -1,6 +1,6 @@
 # ahac
 
-ahac 是一套面向编程项目的**自我迭代 harness skill**：为项目补齐「轻观测 hook + 显式进化命令 + 度量台账」，让 AI 协作过程中的摩擦信号被记录、改进带证据可回滚、经验可沉淀复用，并按指标验证效果。
+ahac 是一套面向编程项目的**自我迭代 harness skill**：为项目补齐「轻观测 hook + 显式进化命令 + 度量台账」，让 AI 协作过程中的摩擦信号被记录、改进带证据可回滚、经验可沉淀复用，并按指标验证效果。支持 **Claude Code**（插件命令 + 自动 hook 观测）与 **Codex 等其它 agent**（通过 `AGENTS.md` 指令 + 自包含 CLI 使用同一套协议）。
 
 核心组成：
 
@@ -69,9 +69,22 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
    python <skill目录>/scripts/ahac.py setup --goal "<工作目标>" [--reminders]
    ```
 
-   生成 `.harness/`（goal/config/state/台账/经验/脚本副本/模板副本/模式库 `patterns.md`）、`plans/`、`docs/`、`.claude/commands/ahac.md`；合并追加 Stop/SessionEnd hook（改前备份 `settings.json.ahac-bak`）；在 `CLAUDE.md` 追加 `<!-- ahac:begin/end -->` 指令区块。默认不注册 SessionStart 提醒（零打扰）；需要可选 ≤1 行提醒时显式加 `--reminders`（注册 SessionStart hook 并使新配置 `reminders.enabled=true`）。幂等，已有配置非破坏合并；之后统一使用项目内自包含副本 `python .harness/scripts/ahac.py ...`。
+   生成 `.harness/`（goal/config/state/台账/经验/脚本副本/模板副本/模式库 `patterns.md`）、`plans/`、`docs/`、`.claude/commands/ahac.md`；合并追加 Stop/SessionEnd hook（改前备份 `settings.json.ahac-bak`）；在项目根 **`AGENTS.md`** 追加 `<!-- ahac:begin/end -->` 指令区块（跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 引用；不创建也不改写无 ahac 区块的 `CLAUDE.md`）。旧安装若 `CLAUDE.md` 仍含 ahac 区块会自动移除并迁移到 `AGENTS.md`。默认不注册 SessionStart 提醒（零打扰）；需要可选 ≤1 行提醒时显式加 `--reminders`（注册 SessionStart hook 并使新配置 `reminders.enabled=true`）。幂等，已有配置非破坏合并；之后统一使用项目内自包含副本 `python .harness/scripts/ahac.py ...`。
 3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败如实标 `inferred` 并记录证据 id。识别优先级：项目脚本（根/build/scripts/tools 下 build.sh/build.bat 等）→ README 命令 → 清单推断（package.json/Makefile 等）→ CMake 兜底。
 4. **日常迭代（用户主动触发）**：`/ahac:evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac:issue <描述>`（plans 待办 + 真实证据 + 归档）、`/ahac:experience ...`（分层经验）、`/ahac:report`（只读迭代报告）、`/ahac:revert <imp_id>`、`/ahac:uninstall [--revert-all] [--purge]`。
+
+## Codex 等其它 agent 使用方式
+
+- **指令文件**：setup 把 ahac 指令区块写入项目根 `AGENTS.md`，Codex（及其它读取 `AGENTS.md` 的 agent）会自动读取到 ahac 的使用规则与命令入口。Claude Code 可原生读取 `AGENTS.md`，也可在 `CLAUDE.md` 中写一行 `@ AGENTS.md` 引用（setup 不改写既有 `CLAUDE.md`）。
+- **命令入口**：Codex 直接运行项目内自包含 CLI：
+
+  ```bash
+  python .harness/scripts/ahac.py <命令>
+  ```
+
+  常用：`scan`、`setup --goal "..."`、`capabilities --verify`、`evidence add --cmd "..." --tag ...`、`plans check|archive`、`experience add|lookup|hit|promote|demote|list`、`context`、`apply --candidate ...`、`verify <id>`、`revert <id>`、`value list|recheck`、`report`、`status`、`uninstall`。也可直接说「ahac <子命令>」让 agent 按 `AGENTS.md` 执行。
+- **能力边界**：plans、证据、经验、价值分与报告流程与 Claude Code 完全一致；Claude Code 独有 `/ahac:<命令>` 补全与 Stop/SessionEnd **自动 hook 观测**。Codex 等**没有自动 hook**，会话信号/证据需由用户指示或手动执行 `ahac evidence add` 等落盘（可选 `--reminders` 的 SessionStart 提醒也仅对 Claude Code 生效）。
+- **提示**：若希望其它项目也便于手工使用 `setup`，可先 `git clone` 本仓库或在目标项目内运行 `python <skill 目录>/scripts/ahac.py setup`；setup 后项目内 `.harness/scripts/` 已自带完整副本。
 
 ## 命令速查
 
@@ -110,7 +123,7 @@ code/ahac/                        # 独立仓库（Claude Code 插件 + 自带 m
 │   │   ├── ahac.py               # CLI 入口（15 个子命令）
 │   │   ├── observe_hook.py       # 观测 hook 独立入口（失败静默）
 │   │   └── lib/                  # 核心实现：paths/ledger/scan/setup_cmd/observe/capabilities/evidence/plans_cmd/experience/metrics/value/improve/report
-│   ├── templates/                # setup 生成物模板（goal/config/claude-block/ahac-command/capability-skill/plans-todo）
+│   ├── templates/                # setup 生成物模板（goal/config/agents-block/ahac-command/capability-skill/plans-todo）
 │   └── tests/                    # unittest 测试（含端到端 fixture 测试）
 ├── install.py                    # 非插件安装脚本（复制 skill 到 ~/.claude/skills/ahac）
 ├── README.md
@@ -124,6 +137,7 @@ code/ahac/                        # 独立仓库（Claude Code 插件 + 自带 m
 plans/             # 待办 YYYYMMDD-简述.md 与同名附件目录；plans/已归档/
 docs/              # 文档与迭代报告
 .claude/           # settings.json（合并 hook）、commands/ahac.md、skills/<kind>-<slug>/、rules/ahac-experience.md
+AGENTS.md          # ahac 指令区块（跨 agent；旧版 CLAUDE.md 区块会自动迁移）
 ```
 
 ## 开发与测试
@@ -139,7 +153,7 @@ docs/              # 文档与迭代报告
 
 ## 约束
 
-- **仅 Claude Code**：依赖 hooks / skills / settings.json / CLAUDE.md；其他运行时后续支持。
+- **多 agent 支持（AGENTS.md + 自包含 CLI）**：指令区块写入项目根 `AGENTS.md`（Codex 等直接读取；Claude Code 可原生读取或经 `CLAUDE.md` 中 `@ AGENTS.md` 引用）。Claude Code 完整支持（插件命令 `/ahac:<命令>`、Stop/SessionEnd 自动 hook 观测、`.claude/settings.json` 与 `.claude/commands/`）；Codex 等其它 agent 通过 `AGENTS.md` 指令 + `python .harness/scripts/ahac.py <命令>` 使用同一套协议，无自动 hook 观测（不承诺 Codex hook），需用户指示或手动落证据。
 - **用户主动触发**：只有用户输入 `/ahac:<命令>`（兼容旧 `/ahac <模式>`）或明确要求时才执行回顾、沉淀、报告、归档、能力生成；日常会话不自动运行、不打扰。
 - **证据不做假**：无落盘持久证据（临时目录不算）不得宣称 verified/done/checked/修复通过；`verify` 结论只由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`。
 - **待办放 `plans/`**：固定章节顺序，进展行首带真实时间戳；生命周期 `draft` → `in_progress` → `done`（等待校验，不归档）→ `checked`（已校验通过，需固化校验证据到持久位置，禁止临时目录）→ 归档；`checked`/`aborted` 由 `ahac plans archive` 归档；无法实测置 `needs-manual-verify`（不归档）。

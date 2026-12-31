@@ -3,6 +3,8 @@
 仅在用户主动输入 `/ahac evolve`（或说「ahac 回顾 / 复盘」）时执行。日常开发会话不自动跑回顾。目标：基于观测信号与 goal，产出带证据的候选改进，低风险自动应用、高风险确认，到期按价值分验证，无效回滚，整理经验与预算，并给出报告摘要。
 
 > 约定：下文 `ahac apply` / `ahac verify` / `ahac revert` / `ahac context` / `ahac plans archive` / `ahac experience` / `ahac value recheck` / `ahac report` 均指 `python .harness/scripts/ahac.py <子命令>`。
+>
+> 多 agent：Claude Code 用 `/ahac:evolve` 触发；Codex 等读取 `AGENTS.md` 的 agent 由用户指示（或按 `AGENTS.md` 约定）直接运行同一套 CLI 子命令，回顾/证据/改进/验证流程一致，但无自动 hook 观测（会话聚合信号需手工记录或由 `ahac evidence add` 补充）。
 
 ## 1. 取上下文
 

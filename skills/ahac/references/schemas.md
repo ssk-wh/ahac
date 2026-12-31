@@ -49,7 +49,7 @@
   "direction": "lower",
   "risk": "low",
   "severity": "P1",
-  "files": ["CLAUDE.md"],
+  "files": ["AGENTS.md"],
   "status": "applied",
   "baseline": { "always_context_chars": 1234, "repeat_error_sessions": 2, "...": "..." },
   "applied_at": "2026-12-30T10:00:00",
@@ -216,16 +216,16 @@ setup 写入的默认模板：
   },
   "baseline": null,
   "setup": {
-    "claude_md_created": false,
-    "claude_md_existed": true,
-    "claude_md_trailing_newline": true,
+    "agents_md_created": false,
+    "agents_md_existed": true,
+    "agents_md_trailing_newline": true,
     "settings_backup": ".claude/settings.json.ahac-bak"
   }
 }
 ```
 
 - `sessions[session_id]` 由观测 hook 维护已读 transcript 字节偏移（增量解析）；
-- `setup` keys：`claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline` / `settings_backup`（卸载时用于还原 CLAUDE.md）；`goal_set` 在 `.harness/config.json` 的 `setup` 中（见第 5 节），不写入 `state.json`；
+- `setup` keys：`agents_md_created` / `agents_md_existed` / `agents_md_trailing_newline` / `settings_backup`（卸载时用于还原 AGENTS.md）；旧版安装可能仍是 `claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline`（对应 CLAUDE.md），`setup` 重跑时会迁移为 `agents_md_*`，`uninstall` 也会兼容读取旧键；`goal_set` 在 `.harness/config.json` 的 `setup` 中（见第 5 节），不写入 `state.json`；
 - `baseline`/`baseline_metrics` 存报告对比用基线指标（CLI 不自动写，可由协议流程写入）；`iteration`/`last_evolve` 亦可由协议流程更新（兼容读取 `generation`/`evolve_count`）。
 
 ## 7. `.harness/capability-manifest.json`
@@ -284,7 +284,7 @@ created: 2026-12-30
 
 ## 9. 规则区块与生成标记（与代码常量一致）
 
-- 项目指令文件（`CLAUDE.md`）ahac 指令区块：起始 `<!-- ahac:begin -->`，结束 `<!-- ahac:end -->`（`setup_cmd.BLOCK_BEGIN` / `BLOCK_END`）；区块外用户内容保留。
+- 项目指令文件（`AGENTS.md`，跨 agent 通用：Codex 等直接读取；Claude Code 可原生读取或 `CLAUDE.md` 中 `@ AGENTS.md`）ahac 指令区块：起始 `<!-- ahac:begin -->`，结束 `<!-- ahac:end -->`（`setup_cmd.BLOCK_BEGIN` / `BLOCK_END`）；区块外用户内容保留。旧安装若在 `CLAUDE.md` 中残留该区块，`setup` 会移除并迁移到 `AGENTS.md`，`uninstall` 也会清理两处残留区块。
 - 常驻经验规则文件 `.claude/rules/ahac-experience.md`（`experience.RULES_REL`）：同样使用 `<!-- ahac:begin -->` 与 `<!-- ahac:end -->` 标记区块，只替换区块内内容。
 - 能力 skill 生成标记：`<!-- ahac:generated -->`（`capabilities.GENERATED_MARKER`），写入 `.claude/skills/<kind>-<slug>/SKILL.md` 头部；带此标记的 skill 不再被当作可复用 skill。
 - `.claude/settings.json` 中 ahac hook 条目带 `"ahac": true` 标识（外层条目与内层 hook 均有），默认注册 `Stop`/`SessionEnd`；显式 `setup --reminders` 才额外注册 `SessionStart`；uninstall 扫描全部事件按键按标识精确移除（含 SessionStart）；备份文件 `.claude/settings.json.ahac-bak`。

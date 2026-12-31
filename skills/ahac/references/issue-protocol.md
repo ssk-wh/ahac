@@ -2,6 +2,8 @@
 
 触发：用户报障（`/ahac issue <描述>`）、检测到失败命令、或 evolve 回顾中的摩擦信号需要跟踪。**没有独立的 issue CLI 子命令**；问题用项目 `plans/` 待办文档跟踪，证据/校验/归档用 `ahac` 的 `evidence` / `plans` / `experience` 子命令（下文 `ahac evidence add` / `ahac plans check` / `ahac plans archive` 均指 `python .harness/scripts/ahac.py <子命令>`）。
 
+> 多 agent：Claude Code 用 `/ahac:issue`；Codex 等读取 `AGENTS.md` 的 agent 由用户指示（或按 `AGENTS.md` 约定）直接运行 `python .harness/scripts/ahac.py <子命令>`，plans/证据/经验流程完全一致，但无自动 hook 观测。
+
 ## 1. 先建待办文档（再动手）
 
 路径 `plans/YYYYMMDD-简述.md`（如 `plans/20261230-启动崩溃.md`），固定格式与章节顺序：

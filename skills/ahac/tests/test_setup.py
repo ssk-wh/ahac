@@ -46,7 +46,7 @@ TEMPLATE_NAMES = [
     "goal.md",
     "config.json",
     "plans-todo.md",
-    "claude-block.md",
+    "agents-block.md",
     "ahac-command.md",
     "capability-skill.md",
 ]
@@ -135,16 +135,20 @@ class SetupTest(unittest.TestCase):
                 },
             )
 
-            # state.json 合法且记录 setup 状态
+            # state.json 合法且记录 setup 状态（指令文件已改为 AGENTS.md）
             state = json.loads((root / ".harness" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["v"], 1)
-            self.assertTrue(state["setup"]["claude_md_created"])
+            self.assertTrue(state["setup"]["agents_md_created"])
+            self.assertTrue(state["setup"]["agents_md_existed"] is False)
+            self.assertNotIn("claude_md_created", state["setup"])
 
-            # CLAUDE.md 指令区块
-            claude_md = (root / "CLAUDE.md").read_text(encoding="utf-8")
-            self.assertEqual(claude_md.count("<!-- ahac:begin -->"), 1)
-            self.assertIn("<!-- ahac:end -->", claude_md)
-            self.assertIn(".harness/goal.md", claude_md)
+            # AGENTS.md 指令区块（不再创建 CLAUDE.md）
+            agents_md = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_md.count("<!-- ahac:begin -->"), 1)
+            self.assertIn("<!-- ahac:end -->", agents_md)
+            self.assertIn(".harness/goal.md", agents_md)
+            self.assertIn("Codex", agents_md)
+            self.assertFalse((root / "CLAUDE.md").exists())
 
             # 命令文件
             cmd_md = (root / ".claude" / "commands" / "ahac.md").read_text(encoding="utf-8")
@@ -496,9 +500,9 @@ class SetupTest(unittest.TestCase):
                 goal_path.read_text(encoding="utf-8") + "\n用户补充内容\n", encoding="utf-8"
             )
             # 在已有区块内部插入脏内容，验证是替换而不是追加
-            claude_path = root / "CLAUDE.md"
-            claude_path.write_text(
-                claude_path.read_text(encoding="utf-8").replace(
+            agents_path = root / "AGENTS.md"
+            agents_path.write_text(
+                agents_path.read_text(encoding="utf-8").replace(
                     "<!-- ahac:end -->", "OLD-EXTRA\n<!-- ahac:end -->"
                 ),
                 encoding="utf-8",
@@ -512,13 +516,195 @@ class SetupTest(unittest.TestCase):
             for event in EVENTS:
                 self.assertEqual(len(_entries(root, event)), 1, event)
                 self.assertEqual(len(_ahac_entries(root, event)), 1, event)
-            claude_text = claude_path.read_text(encoding="utf-8")
-            self.assertEqual(claude_text.count("<!-- ahac:begin -->"), 1)
-            self.assertEqual(claude_text.count("<!-- ahac:end -->"), 1)
+            agents_text = agents_path.read_text(encoding="utf-8")
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertEqual(agents_text.count("<!-- ahac:end -->"), 1)
             # 旧区块里内容被整体替换
-            self.assertNotIn("OLD-EXTRA", claude_text)
+            self.assertNotIn("OLD-EXTRA", agents_text)
             self.assertIn("用户补充内容", goal_path.read_text(encoding="utf-8"))
             self.assertEqual(_settings_path(root).read_text(encoding="utf-8"), settings_before)
+
+    def test_setup_preserves_existing_agents_md_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            original = "# 既有 AGENTS 规范\n\n- 不提交密钥\n"
+            (root / "AGENTS.md").write_text(original, encoding="utf-8")
+
+            r1 = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(r1["settings_ok"])
+            text1 = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertTrue(text1.startswith(original))
+            self.assertEqual(text1.count("<!-- ahac:begin -->"), 1)
+            self.assertEqual(text1.count("<!-- ahac:end -->"), 1)
+            self.assertIn(".harness/goal.md", text1)
+            state = json.loads((root / ".harness" / "state.json").read_text(encoding="utf-8"))
+            self.assertFalse(state["setup"]["agents_md_created"])
+            self.assertTrue(state["setup"]["agents_md_existed"])
+            self.assertTrue(state["setup"]["agents_md_trailing_newline"])
+
+            r2 = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(r2["settings_ok"])
+            text2 = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(text2, text1, "重复 setup 应幂等替换区块、不重复追加")
+            self.assertEqual(text2.count("<!-- ahac:begin -->"), 1)
+            self.assertIn(original, text2)
+
+            setup_cmd.run_uninstall(root)
+            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), original)
+            self.assertFalse((root / "CLAUDE.md").exists())
+
+    def _write_legacy_state(self, root: Path, setup: dict) -> None:
+        harness = root / ".harness"
+        harness.mkdir(parents=True, exist_ok=True)
+        state = {
+            "v": 1,
+            "iteration": 0,
+            "last_evolve": None,
+            "sessions_since_evolve": 0,
+            "sessions": {},
+            "baseline": None,
+            "setup": setup,
+        }
+        (harness / "state.json").write_text(
+            json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+    def test_setup_migrates_legacy_claude_md_block_to_agents_md(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n- OLD-LEGACY\n<!-- ahac:end -->\n"
+            )
+            original = "# 项目说明\n\n旧版指令。\n"
+            (root / "CLAUDE.md").write_text(
+                original + "\n" + legacy_block, encoding="utf-8"
+            )
+            self._write_legacy_state(
+                root,
+                {
+                    "claude_md_created": False,
+                    "claude_md_existed": True,
+                    "claude_md_trailing_newline": True,
+                    "settings_backup": ".claude/settings.json.ahac-bak",
+                },
+            )
+
+            result = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(result["settings_ok"])
+            self.assertTrue(result["migrated_from_claude_md"])
+            self.assertTrue(result["state_migrated"])
+            # CLAUDE.md 移除区块、恢复原文（含尾部换行）
+            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), original)
+            self.assertNotIn("ahac:begin", (root / "CLAUDE.md").read_text(encoding="utf-8"))
+            # AGENTS.md 获得新区块
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text.count("<!-- ahac:begin -->"), 1)
+            self.assertIn(".harness/goal.md", agents_text)
+            self.assertNotIn("OLD-LEGACY", agents_text)
+            # state 键迁移为 agents_md_*，保留其他字段
+            state = json.loads(
+                (root / ".harness" / "state.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(state["setup"]["agents_md_created"])
+            self.assertFalse(state["setup"]["agents_md_existed"])
+            self.assertEqual(
+                state["setup"]["settings_backup"], ".claude/settings.json.ahac-bak"
+            )
+            for key in (
+                "claude_md_created",
+                "claude_md_existed",
+                "claude_md_trailing_newline",
+            ):
+                self.assertNotIn(key, state["setup"])
+            # 再次 setup：不覆盖原始 agents_md_created 记录
+            r2 = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(r2["settings_ok"])
+            self.assertFalse(r2["migrated_from_claude_md"])
+            state2 = json.loads(
+                (root / ".harness" / "state.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(state2["setup"]["agents_md_created"])
+            self.assertIn(".harness/state.json", r2["skipped"])
+            self.assertFalse(r2["state_migrated"])
+
+    def test_setup_migrates_legacy_claude_md_without_trailing_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            original = "# 标题\n\n正文"
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n<!-- ahac:end -->\n"
+            )
+            (root / "CLAUDE.md").write_text(
+                original + "\n\n" + legacy_block, encoding="utf-8"
+            )
+            self._write_legacy_state(
+                root,
+                {
+                    "claude_md_created": False,
+                    "claude_md_existed": True,
+                    "claude_md_trailing_newline": False,
+                    "settings_backup": ".claude/settings.json.ahac-bak",
+                },
+            )
+            result = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(result["migrated_from_claude_md"])
+            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), original)
+            self.assertTrue((root / "AGENTS.md").is_file())
+
+    def test_setup_migrates_legacy_created_claude_md_and_deletes_empty_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n<!-- ahac:end -->\n"
+            )
+            (root / "CLAUDE.md").write_text(legacy_block, encoding="utf-8")
+            self._write_legacy_state(
+                root,
+                {
+                    "claude_md_created": True,
+                    "claude_md_existed": False,
+                    "claude_md_trailing_newline": True,
+                    "settings_backup": ".claude/settings.json.ahac-bak",
+                },
+            )
+            result = setup_cmd.run_setup(root, goal_text="目标")
+            self.assertTrue(result["migrated_from_claude_md"])
+            self.assertFalse((root / "CLAUDE.md").exists())
+            self.assertTrue((root / "AGENTS.md").is_file())
+            self.assertTrue(
+                any("已删除" in note for note in result["notes"]), result["notes"]
+            )
+
+    def test_setup_dry_run_migration_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n<!-- ahac:end -->\n"
+            )
+            original = "# 旧项目\n\n规则\n"
+            legacy_claude = original + "\n" + legacy_block
+            (root / "CLAUDE.md").write_text(legacy_claude, encoding="utf-8")
+            self._write_legacy_state(
+                root,
+                {
+                    "claude_md_created": False,
+                    "claude_md_existed": True,
+                    "claude_md_trailing_newline": True,
+                    "settings_backup": ".claude/settings.json.ahac-bak",
+                },
+            )
+            state_before = (root / ".harness" / "state.json").read_text(encoding="utf-8")
+            result = setup_cmd.run_setup(root, goal_text="目标", dry_run=True)
+            self.assertTrue(result["migrated_from_claude_md"])
+            self.assertIn("AGENTS.md", result["written"])
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), legacy_claude
+            )
+            self.assertFalse((root / "AGENTS.md").exists())
+            self.assertEqual(
+                (root / ".harness" / "state.json").read_text(encoding="utf-8"),
+                state_before,
+            )
 
     def test_setup_invalid_settings_aborts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -535,6 +721,7 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(result["written"], [])
             # 什么都没写
             self.assertFalse((root / ".harness").exists())
+            self.assertFalse((root / "AGENTS.md").exists())
             self.assertFalse((root / "CLAUDE.md").exists())
             self.assertFalse((root / ".claude" / "commands").exists())
             self.assertEqual(_settings_path(root).read_text(encoding="utf-8"), bad_text)
@@ -598,22 +785,24 @@ class UninstallTest(unittest.TestCase):
                 '"command": "echo start"}]}]}\n}\n'
             )
             _settings_path(root).write_text(original_settings, encoding="utf-8")
-            original_claude = "# 项目说明\n\n原有内容\n"
-            (root / "CLAUDE.md").write_text(original_claude, encoding="utf-8")
+            original_agents = "# 项目说明\n\n原有内容\n"
+            (root / "AGENTS.md").write_text(original_agents, encoding="utf-8")
 
             setup_cmd.run_setup(root, goal_text="目标")
-            self.assertIn("<!-- ahac:begin -->", (root / "CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("<!-- ahac:begin -->", (root / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertFalse((root / "CLAUDE.md").exists())
             self.assertEqual(len(_ahac_entries(root, "Stop")), 1)
 
             result = setup_cmd.run_uninstall(root)
             self.assertTrue(result["settings_ok"])
             self.assertTrue(result["settings_restored"])
             self.assertTrue(result["block_removed"])
+            self.assertEqual(result["blocks_removed"], ["AGENTS.md"])
             # 整文件恢复原样（含格式）
             self.assertEqual(_settings_path(root).read_text(encoding="utf-8"), original_settings)
             self.assertFalse(_backup_path(root).exists())
             # 指令区块移除，原有内容保留
-            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), original_claude)
+            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), original_agents)
             # 默认保留 .harness 与记录
             self.assertTrue((root / ".harness" / "goal.md").is_file())
             # 命令文件移除
@@ -651,26 +840,26 @@ class UninstallTest(unittest.TestCase):
                 entries = after["hooks"].get(event) or []
                 self.assertEqual([e for e in entries if isinstance(e, dict) and e.get("ahac")], [])
 
-    def test_uninstall_preserves_claude_md_without_trailing_newline(self):
+    def test_uninstall_preserves_agents_md_without_trailing_newline(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")
             original = "# 标题\n\n正文"
-            (root / "CLAUDE.md").write_text(original, encoding="utf-8")
+            (root / "AGENTS.md").write_text(original, encoding="utf-8")
             setup_cmd.run_setup(root, goal_text=None)
-            self.assertIn("<!-- ahac:begin -->", (root / "CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("<!-- ahac:begin -->", (root / "AGENTS.md").read_text(encoding="utf-8"))
             setup_cmd.run_uninstall(root)
-            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), original)
+            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), original)
 
-    def test_uninstall_created_claude_md_is_removed(self):
+    def test_uninstall_created_agents_md_is_removed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_project(Path(tmp) / "proj")
-            self.assertFalse((root / "CLAUDE.md").exists())
+            self.assertFalse((root / "AGENTS.md").exists())
             setup_cmd.run_setup(root, goal_text=None)
-            self.assertTrue((root / "CLAUDE.md").exists())
+            self.assertTrue((root / "AGENTS.md").exists())
             result = setup_cmd.run_uninstall(root)
             self.assertTrue(result["block_removed"])
-            self.assertTrue(result["claude_md_removed"])
-            self.assertFalse((root / "CLAUDE.md").exists())
+            self.assertTrue(result["agents_md_removed"])
+            self.assertFalse((root / "AGENTS.md").exists())
             # 没有 backup 时 settings 不再含 ahac hook（文件为空对象或被清理）
             if _settings_path(root).exists():
                 data = _read_settings(root)
@@ -679,6 +868,92 @@ class UninstallTest(unittest.TestCase):
                     self.assertEqual(
                         [e for e in entries if isinstance(e, dict) and e.get("ahac")], []
                     )
+
+    def test_uninstall_handles_legacy_claude_md_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n<!-- ahac:end -->\n"
+            )
+            original = "# 旧项目\n\n规则\n"
+            (root / "CLAUDE.md").write_text(
+                original + "\n" + legacy_block, encoding="utf-8"
+            )
+            root.joinpath(".harness").mkdir(parents=True, exist_ok=True)
+            state = {
+                "v": 1,
+                "iteration": 0,
+                "last_evolve": None,
+                "sessions_since_evolve": 0,
+                "sessions": {},
+                "baseline": None,
+                "setup": {
+                    "claude_md_created": False,
+                    "claude_md_existed": True,
+                    "claude_md_trailing_newline": True,
+                    "settings_backup": ".claude/settings.json.ahac-bak",
+                },
+            }
+            (root / ".harness" / "state.json").write_text(
+                json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            result = setup_cmd.run_uninstall(root)
+            self.assertTrue(result["settings_ok"])
+            self.assertTrue(result["block_removed"])
+            self.assertEqual(result["blocks_removed"], ["CLAUDE.md"])
+            self.assertFalse(result["claude_md_removed"])
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), original
+            )
+
+    def test_uninstall_legacy_created_claude_md_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n<!-- ahac:end -->\n"
+            )
+            (root / "CLAUDE.md").write_text(legacy_block, encoding="utf-8")
+            root.joinpath(".harness").mkdir(parents=True, exist_ok=True)
+            state = {
+                "v": 1,
+                "iteration": 0,
+                "last_evolve": None,
+                "sessions_since_evolve": 0,
+                "sessions": {},
+                "baseline": None,
+                "setup": {
+                    "claude_md_created": True,
+                    "claude_md_existed": False,
+                    "claude_md_trailing_newline": True,
+                    "settings_backup": ".claude/settings.json.ahac-bak",
+                },
+            }
+            (root / ".harness" / "state.json").write_text(
+                json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            result = setup_cmd.run_uninstall(root)
+            self.assertTrue(result["block_removed"])
+            self.assertTrue(result["claude_md_removed"])
+            self.assertFalse((root / "CLAUDE.md").exists())
+            self.assertFalse(result["agents_md_removed"])
+            self.assertFalse((root / "AGENTS.md").exists())
+
+    def test_uninstall_removes_both_agents_and_legacy_claude_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            legacy_block = (
+                "<!-- ahac:begin -->\n## ahac 旧区块\n<!-- ahac:end -->\n"
+            )
+            setup_cmd.run_setup(root, goal_text="目标")
+            (root / "CLAUDE.md").write_text("# 遗留\n\n" + legacy_block, encoding="utf-8")
+            result = setup_cmd.run_uninstall(root)
+            self.assertTrue(result["block_removed"])
+            self.assertEqual(sorted(result["blocks_removed"]), ["AGENTS.md", "CLAUDE.md"])
+            self.assertTrue(result["agents_md_removed"])
+            self.assertFalse((root / "AGENTS.md").exists())
+            self.assertEqual(
+                (root / "CLAUDE.md").read_text(encoding="utf-8"), "# 遗留\n"
+            )
 
     def test_uninstall_removes_session_start_reminder_hook(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -719,7 +994,7 @@ class UninstallTest(unittest.TestCase):
             result = setup_cmd.run_uninstall(root, purge=True)
             self.assertTrue(result["harness_removed"])
             self.assertFalse((root / ".harness").exists())
-            self.assertFalse((root / "CLAUDE.md").exists())
+            self.assertFalse((root / "AGENTS.md").exists())
 
 
 if __name__ == "__main__":

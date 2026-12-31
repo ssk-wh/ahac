@@ -11,6 +11,8 @@ ahac 为一编程项目搭建「轻观测 hook + 显式进化命令 + 度量台�
 2. 用户在需要时输入 `/ahac:<模式>`（插件提供 `/ahac:setup`、`/ahac:evolve`、`/ahac:report` 等 11 个命令，输入 `/ahac:` 有命令补全；旧的 `/ahac <模式>` 等价，直接说「ahac 搭建/回顾」也可）；先输 `/ahac:help` 可看全部命令作用，按本 skill 与 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
 3. 所有改进带证据、带快照可回滚；卸载后项目恢复原样。
 
+多 agent 支持：ahac 指令区块写入项目根 `AGENTS.md`（跨 agent 通用指令文件，Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 引用）。Claude Code 通过插件命令 `/ahac:<命令>` 与 Stop/SessionEnd 自动观测 hook 获得完整支持；Codex 等其它 agent 通过 `AGENTS.md` 指令 + 项目内自包含 CLI `python .harness/scripts/ahac.py <命令>` 支持同一套协议（无自动 hook 观测，需用户指示或手动执行 `ahac evidence add` 等记录证据）。
+
 CLI 入口（在目标项目中使用 setup 复制到 `.harness/scripts/` 的自包含副本）：
 
 ```bash
@@ -24,7 +26,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 | 模式 / 用户触发 | 做什么 | 协议文档 | 主要 CLI |
 |---|---|---|---|
 | `/ahac:help` | 列出全部命令及一句话作用、用法示例与当前 `.harness/` 状态摘要（只读，不执行任何动作） | 本文件「模式路由」与「命令速查」 | 无（可附 `ahac status`） |
-| `/ahac:setup [目标]` | 扫描项目 → 访谈确认 goal → 生成 `.harness/` 底座、指令区块、hook、`/ahac` 命令 → 能力 skill 识别 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac scan`、`ahac setup`、`ahac capabilities` |
+| `/ahac:setup [目标]` | 扫描项目 → 访谈确认 goal → 生成 `.harness/` 底座、`AGENTS.md` 指令区块（旧版 `CLAUDE.md` 区块自动迁移）、hook、`/ahac` 命令 → 能力 skill 识别 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac scan`、`ahac setup`、`ahac capabilities` |
 | `/ahac:evolve` | 回顾会话 → 摩擦分类 → 候选改进（证据/goal/metric/风险）→ 应用 → 到期验证 → 回滚/经验整理/value 复检 → 报告 | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac context`、`ahac apply`、`ahac verify`、`ahac revert`、`ahac plans archive`、`ahac experience`、`ahac value recheck`、`ahac report` |
 | `/ahac:issue <描述>` | 报障/失败命令/摩擦信号：先建 `plans/` 待办 → 真实证据 → 修复验证 → `done`（完成等待校验，不归档）→ 校验通过置 `checked`（固化校验证据到持久位置，禁止临时目录）或 `aborted`（无法实测置 `needs-manual-verify`，不归档）→ 自动归档 → 经验沉淀 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac evidence add`、`ahac plans check`、`ahac plans archive`、`ahac experience`（无独立 issue 子命令，待办由 `plans/` 跟踪） |
 | `/ahac:capabilities [--verify]` | 识别 build/run/debug/test 能力，复用优先、缺失才生成 skill，实测标 verified/inferred | [references/capabilities.md](references/capabilities.md) | `ahac capabilities --verify` |
@@ -64,7 +66,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 - **能力 skill 复用优先**：已有同类且技术栈匹配的 skill 复用，缺才生成 `.claude/skills/<kind>-<slug>/SKILL.md`（带 `<!-- ahac:generated -->` 标记）；无关的全局 skill 不复用，不编造无线索命令。
 - **只改项目内文件**：v1 只编辑目标项目内文件（含项目 `.claude/`）；全局 `~/.claude/` 只读；不修改与目标无关的产品代码与业务逻辑。
 - **`ahac` CLI 不自动 git commit**：apply/revert 只改工作树；是否提交按目标项目规范由用户/agent 决定；未经用户明确要求不推送、不建 PR。
-- **前期仅 Claude Code**：依赖 Claude Code hooks / skills / settings.json / CLAUDE.md；其他运行时后续支持。
+- **多 agent 支持（AGENTS.md + 自包含 CLI）**：指令区块固定写入项目根 `AGENTS.md`（Codex 等直接读取；Claude Code 可原生读取或通过 `CLAUDE.md` 中 `@ AGENTS.md` 引用）。Claude Code 完整支持（插件命令 `/ahac:<命令>`、Stop/SessionEnd hook 自动观测、`.claude/settings.json` 与 `.claude/commands/`）；Codex 等其它 agent 通过 `AGENTS.md` 指令与 `python .harness/scripts/ahac.py <命令>` 使用同一套协议（plans / evidence / experience / value / report 等能力一致），**无自动 hook 观测**（不承诺 Codex hook），需由用户指示或手动执行 `ahac evidence add` 等记录证据。
 - **默认中文输出、`--json` 可用**：面向用户的摘要与报告用中文；需要程序处理时用 `--json`。
 - **不写密钥/凭据**：台账、经验、规则、证据与文档中不得写入密码、令牌、密钥或凭据；观测 hook 只记录聚合计数与脱敏指纹。
 
@@ -79,7 +81,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 2. 合并消息内 ≤3 个访谈问题（已有 CLAUDE.md/AGENTS.md/plans 先给草案）
 3. 确认 goal 草案 → python .harness/scripts/ahac.py setup --goal "<目标>" [--dry-run] [--reminders]
 4. python .harness/scripts/ahac.py capabilities --verify
-5. 输出接入摘要（写入文件、hook 标识、如何关闭、下一步 /ahac evolve）
+5. 输出接入摘要（写入文件、hook 标识、如何关闭、下一步：Claude Code 用户触发 /ahac evolve；Codex 等直接运行 CLI）
 ```
 
 ### 回顾进化（`/ahac:evolve`）

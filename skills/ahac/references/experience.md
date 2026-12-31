@@ -1,6 +1,6 @@
 # 分层经验库（`/ahac experience`）
 
-经验只在用户主动触发的 `/ahac experience` 或 evolve / issue 收尾流程中登记与整理，不在日常开发会话自动沉淀。下文 `ahac <action>` 即 `python .harness/scripts/ahac.py experience <action>`。
+经验只在用户主动触发的 `/ahac experience` 或 evolve / issue 收尾流程中登记与整理，不在日常开发会话自动沉淀。下文 `ahac <action>` 即 `python .harness/scripts/ahac.py experience <action>`（Claude Code 用 `/ahac:experience`；Codex 等读取 `AGENTS.md` 的 agent 由用户指示直接运行 CLI，能力一致）。
 
 ## 存储与常驻策略
 
