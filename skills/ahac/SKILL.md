@@ -5,7 +5,7 @@ description: 自我迭代 harness（ahac）搭建与回顾协议。仅在用户�
 
 # ahac：自我迭代 harness
 
-ahac 为一编程项目搭建「轻观测 hook + 显式进化命令 + 度量台账」的自学习 harness：
+ahac 的目标是一键为所选项目搭建适合它的 harness 工程，并具备自我学习、自我迭代的能力。核心是「轻观测 hook + 显式进化命令 + 度量台账」：
 
 1. 观测 hook 静默把会话聚合信号追加到 `.harness/ledger/sessions.jsonl`（不输出、不联网、不记录正文与密钥）；
 2. 用户在需要时输入 `/ahac:<模式>`（插件提供 `/ahac:setup`、`/ahac:evolve`、`/ahac:report` 等 11 个命令，输入 `/ahac:` 有命令补全；旧的 `/ahac <模式>` 等价，直接说「ahac 搭建/回顾」也可）；先输 `/ahac:help` 可看全部命令作用，按本 skill 与 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
