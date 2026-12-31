@@ -1,11 +1,11 @@
 ---
-description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolve / issue / capabilities / experience / value / report / archive / revert / uninstall）
+description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolve / issue / capabilities / experience / value / report / archive / revert / uninstall）；插件方式安装后推荐直接用 /ahac:<命令>（有补全）
 ---
 
 <!-- ahac:generated -->
 # /ahac 命令
 
-按 `$ARGUMENTS` 路由到 ahac 自我迭代 harness 协议（详见 skill `ahac` 的 `SKILL.md` 与 `references/`）：
+按 `$ARGUMENTS` 路由到 ahac 自我迭代 harness 协议（详见 skill `ahac` 的 `SKILL.md` 与 `references/`）。推荐插件方式安装后直接使用 `/ahac:help`、`/ahac:setup`、`/ahac:evolve` 等带补全的命令；本命令 `/ahac <子命令>` 为等价兼容入口：
 
 - 空 / `help`：列出本表每个命令的作用与用法，并附当前 `.harness/` 状态摘要（只读）。
 - `setup [目标]`：新项目初始化——扫描项目、确认工作目标，创建 `.harness/`、观测 hook、指令区块与 `/ahac` 命令，并识别/生成能力 skill；幂等，已接入项目可重复运行（`--reminders` 开启可选提醒）。

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "ahac",
+  "description": "ahac 自我迭代 harness Claude Code 插件市场",
+  "owner": {
+    "name": "pcfan"
+  },
+  "plugins": [
+    {
+      "name": "ahac",
+      "source": "./",
+      "description": "自我迭代 harness skill：轻观测 hook + 显式进化命令 + 度量台账，让 AI 协作中的摩擦被记录、改进带证据可回滚、经验可沉淀并按指标验证。",
+      "version": "1.0.0",
+      "author": {
+        "name": "pcfan"
+      },
+      "homepage": "https://github.com/ssk-wh/ahac",
+      "repository": "https://github.com/ssk-wh/ahac",
+      "license": "LGPL-3.0-only",
+      "keywords": [
+        "claude-code",
+        "plugin",
+        "skill",
+        "harness",
+        "self-evolving",
+        "self-learning"
+      ],
+      "category": "workflow"
+    }
+  ]
+}

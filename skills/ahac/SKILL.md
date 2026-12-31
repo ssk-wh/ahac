@@ -8,7 +8,7 @@ description: 自我迭代 harness（ahac）搭建与回顾协议。仅在用户�
 ahac 为一编程项目搭建「轻观测 hook + 显式进化命令 + 度量台账」的自学习 harness：
 
 1. 观测 hook 静默把会话聚合信号追加到 `.harness/ledger/sessions.jsonl`（不输出、不联网、不记录正文与密钥）；
-2. 用户在需要时输入 `/ahac <模式>`（先输 `/ahac help` 可看全部命令作用），按本 skill 与 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
+2. 用户在需要时输入 `/ahac:<模式>`（插件提供 `/ahac:setup`、`/ahac:evolve`、`/ahac:report` 等 11 个命令，输入 `/ahac:` 有命令补全；旧的 `/ahac <模式>` 等价，直接说「ahac 搭建/回顾」也可）；先输 `/ahac:help` 可看全部命令作用，按本 skill 与 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
 3. 所有改进带证据、带快照可回滚；卸载后项目恢复原样。
 
 CLI 入口（在目标项目中使用 setup 复制到 `.harness/scripts/` 的自包含副本）：
@@ -23,41 +23,41 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 
 | 模式 / 用户触发 | 做什么 | 协议文档 | 主要 CLI |
 |---|---|---|---|
-| `/ahac help` | 列出全部命令及一句话作用、用法示例与当前 `.harness/` 状态摘要（只读，不执行任何动作） | 本文件「模式路由」与「命令速查」 | 无（可附 `ahac status`） |
-| `/ahac setup [目标]` | 扫描项目 → 访谈确认 goal → 生成 `.harness/` 底座、指令区块、hook、`/ahac` 命令 → 能力 skill 识别 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac scan`、`ahac setup`、`ahac capabilities` |
-| `/ahac evolve` | 回顾会话 → 摩擦分类 → 候选改进（证据/goal/metric/风险）→ 应用 → 到期验证 → 回滚/经验整理/value 复检 → 报告 | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac context`、`ahac apply`、`ahac verify`、`ahac revert`、`ahac plans archive`、`ahac experience`、`ahac value recheck`、`ahac report` |
-| `/ahac issue <描述>` | 报障/失败命令/摩擦信号：先建 `plans/` 待办 → 真实证据 → 修复验证 → `done`（完成等待校验，不归档）→ 校验通过置 `checked`（固化校验证据到持久位置，禁止临时目录）或 `aborted`（无法实测置 `needs-manual-verify`，不归档）→ 自动归档 → 经验沉淀 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac evidence add`、`ahac plans check`、`ahac plans archive`、`ahac experience`（无独立 issue 子命令，待办由 `plans/` 跟踪） |
-| `/ahac capabilities [--verify]` | 识别 build/run/debug/test 能力，复用优先、缺失才生成 skill，实测标 verified/inferred | [references/capabilities.md](references/capabilities.md) | `ahac capabilities --verify` |
-| `/ahac experience ...` | 分层经验：add/lookup/hit/list/promote/demote，三级处置顺序与权重整理 | [references/experience.md](references/experience.md) | `ahac experience` |
-| `/ahac value ...` | 净价值表与周期复检（stale/回滚/裁剪建议） | [references/value.md](references/value.md) | `ahac value list`、`ahac value recheck` |
-| `/ahac report` | 只读生成 Markdown 迭代报告（指标基线 vs 最新、价值分表、经验净价值、ROI 事实） | [references/metrics.md](references/metrics.md)、[references/value.md](references/value.md) | `ahac report`、`ahac context`、`ahac status` |
-| `/ahac archive` | 归档待办（`plans` 待办的快捷入口）：把 `status: checked/aborted` 的 `plans/` 文档连同同名附件目录移入 `plans/已归档/`；`done` 留在 `plans/` 等待校验不归档；缺验证记录/固化校验证据或证据位于临时目录拒绝 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac plans check`、`ahac plans archive` |
-| `/ahac revert <imp_id>` | 按快照回滚改进；文件漂移默认拒绝，`--force` 才覆盖 | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac revert` |
-| `/ahac uninstall` | 拆除 hook、恢复 settings、移除指令区块；默认保留 `.harness/` 与已采纳改进 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac uninstall [--revert-all] [--purge]` |
+| `/ahac:help` | 列出全部命令及一句话作用、用法示例与当前 `.harness/` 状态摘要（只读，不执行任何动作） | 本文件「模式路由」与「命令速查」 | 无（可附 `ahac status`） |
+| `/ahac:setup [目标]` | 扫描项目 → 访谈确认 goal → 生成 `.harness/` 底座、指令区块、hook、`/ahac` 命令 → 能力 skill 识别 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac scan`、`ahac setup`、`ahac capabilities` |
+| `/ahac:evolve` | 回顾会话 → 摩擦分类 → 候选改进（证据/goal/metric/风险）→ 应用 → 到期验证 → 回滚/经验整理/value 复检 → 报告 | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac context`、`ahac apply`、`ahac verify`、`ahac revert`、`ahac plans archive`、`ahac experience`、`ahac value recheck`、`ahac report` |
+| `/ahac:issue <描述>` | 报障/失败命令/摩擦信号：先建 `plans/` 待办 → 真实证据 → 修复验证 → `done`（完成等待校验，不归档）→ 校验通过置 `checked`（固化校验证据到持久位置，禁止临时目录）或 `aborted`（无法实测置 `needs-manual-verify`，不归档）→ 自动归档 → 经验沉淀 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac evidence add`、`ahac plans check`、`ahac plans archive`、`ahac experience`（无独立 issue 子命令，待办由 `plans/` 跟踪） |
+| `/ahac:capabilities [--verify]` | 识别 build/run/debug/test 能力，复用优先、缺失才生成 skill，实测标 verified/inferred | [references/capabilities.md](references/capabilities.md) | `ahac capabilities --verify` |
+| `/ahac:experience ...` | 分层经验：add/lookup/hit/list/promote/demote，三级处置顺序与权重整理 | [references/experience.md](references/experience.md) | `ahac experience` |
+| `/ahac:value ...` | 净价值表与周期复检（stale/回滚/裁剪建议） | [references/value.md](references/value.md) | `ahac value list`、`ahac value recheck` |
+| `/ahac:report` | 只读生成 Markdown 迭代报告（指标基线 vs 最新、价值分表、经验净价值、ROI 事实） | [references/metrics.md](references/metrics.md)、[references/value.md](references/value.md) | `ahac report`、`ahac context`、`ahac status` |
+| `/ahac:archive` | 归档待办（`plans` 待办的快捷入口）：把 `status: checked/aborted` 的 `plans/` 文档连同同名附件目录移入 `plans/已归档/`；`done` 留在 `plans/` 等待校验不归档；缺验证记录/固化校验证据或证据位于临时目录拒绝 | [references/issue-protocol.md](references/issue-protocol.md) | `ahac plans check`、`ahac plans archive` |
+| `/ahac:revert <imp_id>` | 按快照回滚改进；文件漂移默认拒绝，`--force` 才覆盖 | [references/evolve-protocol.md](references/evolve-protocol.md) | `ahac revert` |
+| `/ahac:uninstall` | 拆除 hook、恢复 settings、移除指令区块；默认保留 `.harness/` 与已采纳改进 | [references/setup-protocol.md](references/setup-protocol.md) | `ahac uninstall [--revert-all] [--purge]` |
 | 跨项目经验（curate） | 把通用模式回写到 skill 的 `references/patterns.md` | [references/self-learning.md](references/self-learning.md)、[references/patterns.md](references/patterns.md) | 无 CLI，编辑文件 |
 
 数据结构、台账字段与标记常量见 [references/schemas.md](references/schemas.md)。
 
-## 命令速查（`/ahac help` 输出内容）
+## 命令速查（`/ahac:help` 输出内容）
 
 | 命令 | 一句话作用 | 是否改文件 |
 |---|---|---|
-| `/ahac help` | 显示本表 + `.harness/` 状态摘要 | 否 |
-| `/ahac setup [目标]` | 新项目初始化：扫描项目 → 确认目标 → 创建 `.harness/`、hook、指令区块、`/ahac` 命令与能力 skill（幂等，已接入项目可重复运行；`--reminders` 开启可选提醒） | 是（底座） |
-| `/ahac evolve` | 回顾上次以来的会话与台账，产出带证据/指标的改进候选并应用，到期验证有效/无效（无效可回滚），整理经验与待办归档，最后给出摘要 | 是（改进） |
-| `/ahac issue <描述>` | 问题跟进：先建 `plans/` 待办 → 真实证据 → 修复 → 验证 → `done` 等待校验 → `checked` 固化校验证据或 `aborted` 后归档 | 是（待办/证据） |
-| `/ahac capabilities [--verify]` | 识别项目的构建/运行/调试/测试能力，复用已有 skill，缺才生成并实测 | 是（能力 skill） |
-| `/ahac experience <add|lookup|hit|list|promote|demote>` | 经验库：登记、查阅（提权）、命中、按权重升为常驻规则、降级 | 是（经验/规则） |
-| `/ahac value list` | 查看各改进与经验的价值分（benefit/cost/value/置信度/结论） | 否 |
-| `/ahac value recheck` | 周期复检已生效改进/经验：标 stale、给回滚/降级/超预算裁剪建议 | 是（台账标 stale） |
-| `/ahac report` | 生成只读 Markdown 迭代报告：指标基线对比、价值分表、经验净价值、harness ROI | 否（`--out` 写报告文件） |
-| `/ahac archive` | 归档 `status: checked/aborted` 的 `plans/` 待办（连同同名附件目录）到 `plans/已归档/`；`done` 留待校验不归档 | 是（移动待办） |
-| `/ahac revert <imp_id>` | 按快照回滚某项已应用改进（文件已有后续改动默认拒绝，`--force` 覆盖） | 是（恢复文件） |
-| `/ahac uninstall [--revert-all] [--purge]` | 拆除 hook/指令区块/命令，默认保留 `.harness/` 与改进 | 是（拆除） |
+| `/ahac:help` | 显示本表 + `.harness/` 状态摘要 | 否 |
+| `/ahac:setup [目标]` | 新项目初始化：扫描项目 → 确认目标 → 创建 `.harness/`、hook、指令区块、`/ahac` 命令与能力 skill（幂等，已接入项目可重复运行；`--reminders` 开启可选提醒） | 是（底座） |
+| `/ahac:evolve` | 回顾上次以来的会话与台账，产出带证据/指标的改进候选并应用，到期验证有效/无效（无效可回滚），整理经验与待办归档，最后给出摘要 | 是（改进） |
+| `/ahac:issue <描述>` | 问题跟进：先建 `plans/` 待办 → 真实证据 → 修复 → 验证 → `done` 等待校验 → `checked` 固化校验证据或 `aborted` 后归档 | 是（待办/证据） |
+| `/ahac:capabilities [--verify]` | 识别项目的构建/运行/调试/测试能力，复用已有 skill，缺才生成并实测 | 是（能力 skill） |
+| `/ahac:experience <add|lookup|hit|list|promote|demote>` | 经验库：登记、查阅（提权）、命中、按权重升为常驻规则、降级 | 是（经验/规则） |
+| `/ahac:value list` | 查看各改进与经验的价值分（benefit/cost/value/置信度/结论） | 否 |
+| `/ahac:value recheck` | 周期复检已生效改进/经验：标 stale、给回滚/降级/超预算裁剪建议 | 是（台账标 stale） |
+| `/ahac:report` | 生成只读 Markdown 迭代报告：指标基线对比、价值分表、经验净价值、harness ROI | 否（`--out` 写报告文件） |
+| `/ahac:archive` | 归档 `status: checked/aborted` 的 `plans/` 待办（连同同名附件目录）到 `plans/已归档/`；`done` 留待校验不归档 | 是（移动待办） |
+| `/ahac:revert <imp_id>` | 按快照回滚某项已应用改进（文件已有后续改动默认拒绝，`--force` 覆盖） | 是（恢复文件） |
+| `/ahac:uninstall [--revert-all] [--purge]` | 拆除 hook/指令区块/命令，默认保留 `.harness/` 与改进 | 是（拆除） |
 
 ## 硬规则
 
-- **只由用户主动触发**（零打扰）：只有用户输入 `/ahac ...` 或明确要求时才执行回顾、沉淀、报告、归档、能力生成等动作；日常开发会话不自动运行 ahac，不自动回顾、不自动写 observations、不自动提醒（可选提醒默认关闭）。
+- **只由用户主动触发**（零打扰）：只有用户输入 `/ahac:<命令>`（兼容旧 `/ahac <模式>`）或明确要求时才执行回顾、沉淀、报告、归档、能力生成等动作；日常开发会话不自动运行 ahac，不自动回顾、不自动写 observations、不自动提醒（可选提醒默认关闭）。
 - **证据不做假**：无落盘持久证据（`.harness/ledger/evidence/<id>/record.json` 或同名附件目录持久文件）不得宣称 verified / done / checked / 修复通过，临时目录里的文件不算校验证据；`verify` 结论只能由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`，不粉饰。
 - **待办先建 `plans/` 文档**：问题/需求先建 `plans/YYYYMMDD-简述.md`（固定章节与顺序），实时勾选任务、进展行首带真实时间戳 `YYYY-MM-DD HH:MM:SS`；状态生命周期 `draft` → `in_progress` → `done`（完成，留在 `plans/` 等待校验，**不直接归档**）→ `checked`（已校验通过）→ 归档，`aborted` 可随时中止归档。置 `checked` 必须固化校验证据：在「验证」章节引用已落盘证据 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；**校验证据不得放临时目录**（`tmp/`、`temp/`、`%TEMP%`、`/tmp/`、`AppData\Local\Temp` 等），否则校验失败并拒绝归档。`ahac plans archive` 仅对 `status` 为 `checked`/`aborted` 且校验通过的待办自动归档，连同同名附件目录一起移入 `plans/已归档/`；缺验证记录/证据拒绝归档。无法实测置 `needs-manual-verify`（写明未验证原因与复验步骤，不得标 done/verified/checked），该状态不归档、留在 `plans/`。待办只记录要做的事，分析/设计/报告放 `docs/`。
 - **经验三级处置顺序**：① 先看高权常见经验（常驻规则与高权索引）→ ② 解决不了再按索引查阅低权经验（`ahac experience lookup <slug>`，按需读单篇详情）→ ③ 仍无解自行分析、动手解决；解决后再沉淀（新建或合并同根因经验并 `hit`）并加权，使下次权重更高。
@@ -70,7 +70,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 
 ## 简明工作流示例
 
-### 首次搭建（`/ahac setup`）
+### 首次搭建（`/ahac:setup`）
 
 ```text
 用户：/ahac setup 帮我的项目接入自我迭代 harness
@@ -82,7 +82,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 5. 输出接入摘要（写入文件、hook 标识、如何关闭、下一步 /ahac evolve）
 ```
 
-### 回顾进化（`/ahac evolve`）
+### 回顾进化（`/ahac:evolve`）
 
 ```text
 用户：/ahac evolve
@@ -96,7 +96,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 7. ahac value recheck → ahac report      → 向用户输出一句话摘要
 ```
 
-### 问题闭环（`/ahac issue`）
+### 问题闭环（`/ahac:issue`）
 
 ```text
 用户：/ahac issue 构建后程序启动崩溃
@@ -109,7 +109,7 @@ python .harness/scripts/ahac.py <cmd> [--root <项目根>] [--json]
 6. ahac experience add --slug ... --title ... --summary ... --body ...（沉淀根因经验）
 ```
 
-### 迭代报告（`/ahac report`）
+### 迭代报告（`/ahac:report`）
 
 ```text
 ahac report [--out report.md]            → 只读生成 Markdown 报告

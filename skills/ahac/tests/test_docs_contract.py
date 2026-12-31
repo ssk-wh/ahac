@@ -113,12 +113,28 @@ class DocsContractTests(unittest.TestCase):
 
     def test_help_and_archive_modes_documented(self) -> None:
         skill = _read(SKILL_PATH)
-        self.assertIn("`/ahac help`", skill)
-        self.assertIn("`/ahac archive`", skill)
+        self.assertIn("`/ahac:help`", skill)
+        self.assertIn("`/ahac:archive`", skill)
         self.assertIn("命令速查", skill)
         tpl = _read(AHAC_ROOT / "templates" / "ahac-command.md")
         self.assertIn("help", tpl)
         self.assertIn("archive", tpl)
+
+    def test_plugin_commands_complete(self) -> None:
+        plugin_root = AHAC_ROOT.parent.parent
+        for path in (plugin_root / ".claude-plugin" / "plugin.json",
+                     plugin_root / ".claude-plugin" / "marketplace.json"):
+            self.assertTrue(path.is_file(), "缺少插件清单: {}".format(path))
+        expected = {"help", "setup", "evolve", "issue", "capabilities", "experience",
+                    "value", "report", "archive", "revert", "uninstall"}
+        cmds_dir = plugin_root / "commands"
+        found = {p.stem for p in cmds_dir.glob("*.md")}
+        self.assertEqual(found, expected)
+        for name in expected:
+            text = _read(cmds_dir / (name + ".md"))
+            self.assertTrue(text.startswith("---\n"), name)
+            self.assertIn("description:", text.splitlines()[1], name)
+            self.assertIn("$ARGUMENTS", text, name)
 
     def test_documented_commands_exist(self) -> None:
         commands = _cli_commands()

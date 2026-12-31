@@ -23,7 +23,7 @@ from pathlib import Path
 
 from tests.helpers import AHAC_ROOT, make_project, run_cli
 
-INSTALL_PY = AHAC_ROOT / "install.py"
+INSTALL_PY = AHAC_ROOT.parent.parent / "install.py"
 SKILLS_HOME = ("build", "run", "debug", "test")
 EXPERIENCE_BODY_MARKER = "DETAIL_BODY_MARKER_9f3a"
 

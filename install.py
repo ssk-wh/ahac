@@ -6,7 +6,7 @@
     python install.py [--target PATH] --uninstall [--dry-run]
 
 - ``--target`` 默认 ``~/.claude/skills/ahac``（expanduser）。
-- 安装拷贝：``SKILL.md``、``README.md``、``LICENSE``、``references/``、``scripts/``、``templates/``；
+- 安装拷贝（来自 ``skills/ahac/`` 的 ``SKILL.md``/``references/``/``scripts/``/``templates/`` 以及仓库根 ``README.md``/``LICENSE``）；
   排除 ``__pycache__``、``*.pyc``/``*.pyo``、``tests/`` 与 ``install.py`` 本身。
 - 仅当目标目录不存在、为空或通过 ahac 身份校验（``SKILL.md`` frontmatter ``name: ahac``
   且存在 ``scripts/ahac.py``）时才替换；否则报错中止，不删除或修改无关目录。
@@ -28,8 +28,10 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
+SKILL_ROOT = PACKAGE_ROOT / "skills" / "ahac"
 DEFAULT_TARGET = "~/.claude/skills/ahac"
-COPY_ENTRIES = ("SKILL.md", "README.md", "LICENSE", "references", "scripts", "templates")
+COPY_ENTRIES = ("SKILL.md", "references", "scripts", "templates")
+COPY_ROOT_FILES = ("README.md", "LICENSE")
 IGNORE_PATTERNS = ("__pycache__", "*.pyc", "*.pyo")
 
 
@@ -57,7 +59,7 @@ def _is_within(child: Path, parent: Path) -> bool:
         return False
 
 
-def _collect_source_files(root: Path) -> List[Tuple[Path, str]]:
+def _collect_source_files(root: Path = SKILL_ROOT) -> List[Tuple[Path, str]]:
     """收集需拷贝的源文件列表 [(源绝对路径, 目标相对路径)]，跳过缓存文件。"""
     files: List[Tuple[Path, str]] = []
     for name in COPY_ENTRIES:
@@ -79,6 +81,10 @@ def _collect_source_files(root: Path) -> List[Tuple[Path, str]]:
             if "tests" in parts or "fixtures" in parts:
                 continue
             files.append((path, rel.as_posix()))
+    for name in COPY_ROOT_FILES:
+        entry = PACKAGE_ROOT / name
+        if entry.is_file():
+            files.append((entry, name))
     return files
 
 
@@ -142,7 +148,7 @@ def _existing_target_state(target: Path) -> Tuple[str, str]:
 
 
 def install(
-    target: Path, source: Path = PACKAGE_ROOT, dry_run: bool = False
+    target: Path, source: Path = SKILL_ROOT, dry_run: bool = False
 ) -> Tuple[bool, str]:
     if not (source / "SKILL.md").is_file():
         return False, "skill 源目录缺少 SKILL.md：{}".format(source)

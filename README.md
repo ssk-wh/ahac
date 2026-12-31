@@ -5,34 +5,49 @@ ahac 是一套面向编程项目的**自我迭代 harness skill**：为项目补
 核心组成：
 
 1. **观测 hook**：Stop / SessionEnd 时静默把会话聚合计数追加到 `.harness/ledger/sessions.jsonl`（不输出、不联网、不记录正文与密钥）；
-2. **显式进化命令**：用户在需要时触发 `/ahac`（evolve / issue / experience / report / revert / uninstall 等），按 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
+2. **显式进化命令**：用户在需要时触发 `/ahac:<命令>`（如 `/ahac:evolve`、`/ahac:issue`、`/ahac:experience`、`/ahac:report`、`/ahac:revert`、`/ahac:uninstall` 等，输入 `/ahac:` 有补全；兼容旧 `/ahac <子命令>`），按 `references/` 协议回顾信号、沉淀改进/经验、用指标验证并生成报告；
 3. **证据与回滚**：所有改进带证据、带快照可回滚；卸载后项目恢复原样。
 
 > 详细协议与数据结构见 [SKILL.md](SKILL.md) 与 `references/`。
 
-## 最简单的安装方式（3 步）
+## 最简单的安装方式（Claude Code 插件，一键安装/更新）
 
-只需要 git 一条命令，把本仓库克隆到 Claude Code 的 skills 目录：
+ahac 已打包为 Claude Code 插件（仓库自带 marketplace），推荐用插件方式安装：
 
-**Windows（PowerShell）**
+在 Claude Code 中输入（一条命令，2.1.275+ 支持）：
 
-```powershell
-git clone https://github.com/ssk-wh/ahac.git "$env:USERPROFILE\.claude\skills\ahac"
+```text
+/plugin install ahac --marketplace ssk-wh/ahac
 ```
 
-**macOS / Linux**
+或者先加市场再安装：
+
+```text
+/plugin marketplace add ssk-wh/ahac
+/plugin install ahac@ahac
+```
+
+命令行等价（适合脚本/终端）：
 
 ```bash
-git clone https://github.com/ssk-wh/ahac.git ~/.claude/skills/ahac
+claude plugin install ahac --marketplace ssk-wh/ahac
 ```
 
-然后重开 Claude Code（或新开一个会话），输入 `/ahac help` 能看到命令列表就装好了。以后更新只需在该目录执行 `git pull`。
+装好后重开 Claude Code（或新开一个会话），输入 `/ahac:` 即可看到全部命令补全（`/ahac:help`、`/ahac:setup`、`/ahac:evolve`、`/ahac:report` 等），输入 `/ahac:help` 查看每条命令作用。
 
-> 没有 git？在 GitHub 页面点 **Code → Download ZIP**，解压后把整个文件夹改名为 `ahac` 放到 `~/.claude/skills/ahac`（即该目录里能直接看到 `SKILL.md`），效果相同。
+**一键更新**：
 
-## 安装（脚本方式 / 自定义目录 / 卸载）
+```bash
+claude plugin update ahac@ahac
+```
 
-也可以使用安装脚本把 skill 包复制到 Claude Code skills 目录：
+（或 Claude Code 内输入 `/plugin` 在插件管理中更新；更新后重启会话生效。）
+
+> 不想用插件？也可使用仓库自带的 `install.py` 把 skill 复制到 `~/.claude/skills/ahac`（见下一节），或 `git clone https://github.com/ssk-wh/ahac.git ~/.claude/skills/ahac`；但插件方式是唯一支持一键更新的安装方式。
+
+## 安装（脚本方式 / 本地开发 / 卸载）
+
+`install.py` 把 `skills/ahac/` skill 包复制到 Claude Code skills 目录（非插件方式，不支持 `/ahac:<命令>` 补全）：
 
 ```bash
 python install.py                      # 默认安装到 ~/.claude/skills/ahac
@@ -41,14 +56,13 @@ python install.py --dry-run            # 只打印计划，不写盘
 python install.py --uninstall          # 卸载（删除目标目录；目标不存在时幂等）
 ```
 
-- 拷贝内容：`SKILL.md`、`README.md`、`LICENSE`、`references/`、`scripts/`、`templates/`；不拷贝 `tests/` 与 `install.py`，跳过 `__pycache__`/`*.pyc`。
+- 拷贝内容：`skills/ahac/` 下的 `SKILL.md`、`references/`、`scripts/`、`templates/`，以及仓库根的 `README.md`、`LICENSE`；不拷贝 `tests/` 与 `install.py`，跳过 `__pycache__`/`*.pyc`。
 - 目标目录已存在时先做 ahac 身份校验：仅当 `SKILL.md` frontmatter `name: ahac` 且存在 `scripts/ahac.py` 才视为 ahac skill，否则（包括其它 skill 目录）拒绝安装与 `--uninstall`，不改动该目录；替换采用「旧目录移入临时备份 → 新目录就位 → 成功后才删备份/失败恢复」的原子流程，符号链接目标只操作链接本身。
-- 安装后重启 / 新开 Claude Code 会话即可使用 skill `ahac` 与 `/ahac` 命令。
 
 ## 目标项目一键接入流程
 
 1. **扫描与确认目标**：在目标项目根运行 `python <skill目录>/scripts/ahac.py scan --json` 查看项目画像；确认工作目标（goal）与红线。
-2. **接入（`/ahac setup`）**：
+2. **接入（`/ahac:setup`）**：
 
    ```bash
    python <skill目录>/scripts/ahac.py setup --goal "<工作目标>" --dry-run
@@ -57,7 +71,7 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 
    生成 `.harness/`（goal/config/state/台账/经验/脚本副本/模板副本/模式库 `patterns.md`）、`plans/`、`docs/`、`.claude/commands/ahac.md`；合并追加 Stop/SessionEnd hook（改前备份 `settings.json.ahac-bak`）；在 `CLAUDE.md` 追加 `<!-- ahac:begin/end -->` 指令区块。默认不注册 SessionStart 提醒（零打扰）；需要可选 ≤1 行提醒时显式加 `--reminders`（注册 SessionStart hook 并使新配置 `reminders.enabled=true`）。幂等，已有配置非破坏合并；之后统一使用项目内自包含副本 `python .harness/scripts/ahac.py ...`。
 3. **能力识别与实测**：`python .harness/scripts/ahac.py capabilities --verify`，复用已有 skill、缺失才生成 `.claude/skills/<kind>-<slug>/SKILL.md`，实测通过标 `verified`、失败如实标 `inferred` 并记录证据 id。识别优先级：项目脚本（根/build/scripts/tools 下 build.sh/build.bat 等）→ README 命令 → 清单推断（package.json/Makefile 等）→ CMake 兜底。
-4. **日常迭代（用户主动触发）**：`/ahac evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac issue <描述>`（plans 待办 + 真实证据 + 归档）、`/ahac experience ...`（分层经验）、`/ahac report`（只读迭代报告）、`/ahac revert <imp_id>`、`/ahac uninstall [--revert-all] [--purge]`。
+4. **日常迭代（用户主动触发）**：`/ahac:evolve`（回顾会话 → 候选改进 → apply → 到期 verify → revert/report）、`/ahac:issue <描述>`（plans 待办 + 真实证据 + 归档）、`/ahac:experience ...`（分层经验）、`/ahac:report`（只读迭代报告）、`/ahac:revert <imp_id>`、`/ahac:uninstall [--revert-all] [--purge]`。
 
 ## 命令速查
 
@@ -84,18 +98,23 @@ python install.py --uninstall          # 卸载（删除目标目录；目标不
 ## 目录结构
 
 ```text
-code/ahac/
-├── SKILL.md                 # skill 入口：模式路由与硬规则
-├── README.md                # 本说明
-├── LICENSE                  # LGPL-3.0 许可证
-├── install.py               # 安装/卸载到 ~/.claude/skills/ahac
-├── references/              # 协议与参考文档（setup/evolve/issue/capabilities/experience/metrics/value/patterns/schemas/self-learning）
-├── scripts/
-│   ├── ahac.py              # CLI 入口（15 个子命令）
-│   ├── observe_hook.py      # 观测 hook 独立入口（失败静默）
-│   └── lib/                 # 核心实现：paths/ledger/scan/setup_cmd/observe/capabilities/evidence/plans_cmd/experience/metrics/value/improve/report
-├── templates/               # setup 生成物模板（goal/config/claude-block/ahac-command/capability-skill/plans-todo）
-└── tests/                   # unittest 测试（含端到端 fixture 测试）
+code/ahac/                        # 独立仓库（Claude Code 插件 + 自带 marketplace）
+├── .claude-plugin/
+│   ├── plugin.json               # 插件清单
+│   └── marketplace.json          # marketplace 清单（/plugin marketplace add ssk-wh/ahac）
+├── commands/                     # /ahac:<命令>（有补全）：help/setup/evolve/issue/capabilities/experience/value/report/archive/revert/uninstall
+├── skills/ahac/
+│   ├── SKILL.md                  # skill 入口：模式路由与硬规则
+│   ├── references/               # 协议与参考文档（setup/evolve/issue/capabilities/experience/metrics/value/patterns/schemas/self-learning）
+│   ├── scripts/
+│   │   ├── ahac.py               # CLI 入口（15 个子命令）
+│   │   ├── observe_hook.py       # 观测 hook 独立入口（失败静默）
+│   │   └── lib/                  # 核心实现：paths/ledger/scan/setup_cmd/observe/capabilities/evidence/plans_cmd/experience/metrics/value/improve/report
+│   ├── templates/                # setup 生成物模板（goal/config/claude-block/ahac-command/capability-skill/plans-todo）
+│   └── tests/                    # unittest 测试（含端到端 fixture 测试）
+├── install.py                    # 非插件安装脚本（复制 skill 到 ~/.claude/skills/ahac）
+├── README.md
+└── LICENSE                       # LGPL-3.0
 ```
 
 目标项目接入后新增（均在项目内）：
@@ -103,14 +122,14 @@ code/ahac/
 ```text
 .harness/          # goal/config/state、ledger（sessions/improvements/observations/evidence/snapshots/patches）、experience、脚本副本、templates 副本、patterns.md 模式库快照
 plans/             # 待办 YYYYMMDD-简述.md 与同名附件目录；plans/已归档/
-docs/              # 设计文档与迭代报告
+docs/              # 文档与迭代报告
 .claude/           # settings.json（合并 hook）、commands/ahac.md、skills/<kind>-<slug>/、rules/ahac-experience.md
 ```
 
 ## 开发与测试
 
 - Python 3.7+，仅标准库；支持 Windows / Linux；源码与台账均为 UTF-8。
-- 在 `code/ahac/` 下运行全量测试：
+- 在 `code/ahac/skills/ahac/` 下运行全量测试：
 
   ```bash
   python -m unittest discover -s tests -v
@@ -121,7 +140,7 @@ docs/              # 设计文档与迭代报告
 ## 约束
 
 - **仅 Claude Code**：依赖 hooks / skills / settings.json / CLAUDE.md；其他运行时后续支持。
-- **用户主动触发**：只有用户输入 `/ahac ...` 或明确要求时才执行回顾、沉淀、报告、归档、能力生成；日常会话不自动运行、不打扰。
+- **用户主动触发**：只有用户输入 `/ahac:<命令>`（兼容旧 `/ahac <模式>`）或明确要求时才执行回顾、沉淀、报告、归档、能力生成；日常会话不自动运行、不打扰。
 - **证据不做假**：无落盘持久证据（临时目录不算）不得宣称 verified/done/checked/修复通过；`verify` 结论只由 `ahac verify` 按价值分给出；样本不足如实标 `no-data`。
 - **待办放 `plans/`**：固定章节顺序，进展行首带真实时间戳；生命周期 `draft` → `in_progress` → `done`（等待校验，不归档）→ `checked`（已校验通过，需固化校验证据到持久位置，禁止临时目录）→ 归档；`checked`/`aborted` 由 `ahac plans archive` 归档；无法实测置 `needs-manual-verify`（不归档）。
 - **只改项目内文件**：全局 `~/.claude` 只读（安装脚本仅写目标 skill 目录）；不修改与目标无关的产品代码与业务逻辑；未经用户明确要求不 commit/push。
