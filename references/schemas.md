@@ -1,0 +1,299 @@
+# 台账字段与标记常量（与 CLI/代码一致）
+
+本文件记录 ahac 落盘数据结构。路径均相对目标项目根。
+
+## 1. `.harness/ledger/sessions.jsonl`（每行一条 JSON）
+
+观测 hook（`Stop` / `SessionEnd`）增量解析 transcript 后追加一条聚合记录（同一 `session_id` 可多条按会话聚合）：
+
+```json
+{
+  "v": 1,
+  "ts": "2026-12-30T10:00:00+08:00",
+  "event": "stop",
+  "session_id": "abc123",
+  "turn": 3,
+  "duration_s": 42,
+  "tools": {"Bash": 5, "Edit": 2},
+  "tool_calls": 7,
+  "errors": {"count": 1, "fingerprints": ["Bash:FileNotFoundError"]},
+  "commands": ["pytest -q", "git status"],
+  "edited_files": ["src/a.py"],
+  "user_corrections": 1,
+  "assistant_turns": 4,
+  "branch": "master",
+  "head": "abc1234",
+  "transcript": "/abs/path/to/session.jsonl"
+}
+```
+
+- `event` ∈ `stop` | `session_end`；`ts` 为本地时区 ISO 时间；
+- `commands` 为命令**指纹**（前两个 token，值/路径类参数替换为 `<arg>`）；`errors.fingerprints` 为脱敏后截断 ≤60 字符错误指纹；
+- 不记录工具输出正文、命令参数值、input 内容、环境变量与密钥；上限：命令 50、编辑文件 50、错误指纹 20（去重后）。
+
+## 2. `.harness/ledger/improvements.jsonl`（每行一条，按 `id` 最后一条生效）
+
+均为**追加**记录，不回改旧行。
+
+### apply 记录（`status: applied`）
+
+```json
+{
+  "id": "imp-20261230100000",
+  "title": "...",
+  "summary": "...",
+  "category": "repeat-error",
+  "evidence": ["evidence/<id>"],
+  "goal_ref": "goal 第 2 条",
+  "metric": "repeat_error_sessions",
+  "direction": "lower",
+  "risk": "low",
+  "severity": "P1",
+  "files": ["CLAUDE.md"],
+  "status": "applied",
+  "baseline": { "always_context_chars": 1234, "repeat_error_sessions": 2, "...": "..." },
+  "applied_at": "2026-12-30T10:00:00",
+  "context_chars_baseline": 1234,
+  "edits_applied": true,
+  "expected": "...",
+  "ts": "2026-12-30T10:00:00",
+  "occ": 1,
+  "fingerprints": ["..."]
+}
+```
+
+`severity`/`occ`/`fingerprints`/`files_added` 仅在候选提供时出现；`files` 为 `files` 与 `edits[].path` 的并集（排序）；`id` 可候选指定（须匹配 `^[A-Za-z0-9_][A-Za-z0-9._-]*$` 且不重复），否则自动 `imp-<YYYYMMDDHHMMSS>[-N]`。
+
+### verify 记录（same id + 价值字段 + `verified_at`）
+
+```json
+{
+  "id": "imp-20261230100000",
+  "...": "沿用最新记录字段",
+  "status": "verified-effective",
+  "verdict": "verified-effective",
+  "benefit": 1.2,
+  "cost": 0.25,
+  "value": 0.95,
+  "confidence": "high",
+  "occ": 1,
+  "improvement_ratio": 0.4,
+  "context_chars_added": 0,
+  "files_added": 1,
+  "severity_weight": 2.0,
+  "n_sessions": 4,
+  "metric": "repeat_error_sessions",
+  "baseline_value": 2.0,
+  "current_value": 1.2,
+  "verified_at": "2026-12-30T11:00:00"
+}
+```
+
+`status`/`verdict` ∈ `verified-effective` | `provisional` | `verified-ineffective` | `no-data`（详见 [value.md](value.md)）。
+
+### revert 记录
+
+```json
+{
+  "id": "imp-20261230100000",
+  "status": "reverted",
+  "prev_status": "provisional",
+  "ts": "2026-12-30T12:00:00",
+  "force": false,
+  "reason": "user/revert"
+}
+```
+
+### stale 记录（`value recheck` 追加）
+
+```json
+{
+  "id": "imp-20261230100000",
+  "title": "...",
+  "status": "stale",
+  "prev_status": "verified-effective",
+  "value": -0.1,
+  "benefit": 0.0,
+  "cost": 0.1,
+  "confidence": "high",
+  "verdict": "verified-ineffective",
+  "ts": "2026-12-30T13:00:00",
+  "reason": "复检净价值 -0.1 ≤ 0（verdict=verified-ineffective，confidence=high）"
+}
+```
+
+## 3. `.harness/ledger/evidence/<id>/record.json`
+
+```json
+{
+  "id": "20261230100000-before-fail",
+  "ts": "2026-12-30T10:00:00+08:00",
+  "cmd": "python -m pytest -q",
+  "cwd": "<项目根绝对路径>",
+  "exit_code": 1,
+  "stdout_head": "（stdout 前 ≤2000 字符）",
+  "stderr_head": "（stderr 前 ≤2000 字符）",
+  "stdout_sha256": "...",
+  "stderr_sha256": "...",
+  "error": "timeout after 60s"
+}
+```
+
+- `id` = `<YYYYMMDDHHMMSS>-<safe_tag>`（冲突追加 `-2`、`-3`）；`safe_tag` 仅保留 `[A-Za-z0-9_-]`，缺省 `cmd`。
+- 超时/异常时 `exit_code` 为 `null` 且可选 `error` 字段说明；绝不伪造 exit code。
+- 生成方式：`ahac evidence add --cmd <命令> [--tag <标签>] [--timeout 60] [--json]`；`capabilities --verify` 对每个候选命令也写同形状记录（`tag = cap-<kind>`）。
+
+## 4. `.harness/experience/<slug>.md` 与 `INDEX.md`
+
+经验 frontmatter（固定字段顺序）：
+
+```markdown
+---
+slug: some-slug
+title: 简短标题
+summary: ≤1 行摘要（进 INDEX，常驻上下文）
+lookups: 0
+hits: 0
+resolved: 0
+last_lookup:
+last_hit:
+weight: 0.0
+status: cold
+promoted_rule_chars: 0
+created: 2026-12-30T10:00:00
+---
+正文（现象 / 触发 / 处置 / 证据引用，按需查阅，不常驻）
+```
+
+`status` 常见取值：`cold`（默认/降级）、`hot`（已 promote 常驻）、`archived`（长期低权归档）。磁盘文件名 `<slug>.md` 是 slug 权威来源。
+
+`INDEX.md` 表头（每 slug 一行，按权重降序）：
+
+```markdown
+| slug | 主题 | 权重 | lookups/hits | 状态 | 摘要 | 链接 |
+|------|------|------|--------------|------|------|------|
+| some-slug | 简短标题 | 0.000 | 0/0 | cold | ≤1 行摘要 | [详情](some-slug.md) |
+```
+
+## 5. `.harness/config.json`
+
+setup 写入的默认模板：
+
+```json
+{
+  "v": 1,
+  "observe": {"enabled": true},
+  "reminders": {"enabled": false},
+  "thresholds": {
+    "evolve_every_sessions": 8,
+    "verify_after_sessions": 4,
+    "min_improve_pct": 10,
+    "experience_promote": 3,
+    "experience_cap": 12,
+    "experience_decay": 0.985
+  },
+  "setup": {"goal_set": false}
+}
+```
+
+可扩展的可选键（缺省回退内置默认）：`thresholds.value.{chars_cost_unit, file_cost, high_risk_penalty, severity_weights, budgets.context_chars}`、`thresholds.experience_cold_days`、`thresholds.experience_rule_chars_cap`、顶层 `budgets.context_chars`。`setup.goal_set` 由 `setup --goal` 是否传目标决定。`observe.enabled=false` 关闭观测；`reminders.enabled=true` 才启用可选 SessionStart 提醒（默认 false；`setup --reminders` 会在新生成的 config 中置 true 并注册带 `"ahac": true` 的 `SessionStart` hook，不带该标志不注册且重跑 setup 会移除残留的 ahac SessionStart 条目）。提醒判定：距上次 evolve 的会话数由 `sessions.jsonl` 按 `session_id` 聚合、取聚合时间晚于 `state.last_evolve` 的会话数（`last_evolve` 缺失/为 null 时全部会话计入首次 evolve）与 `thresholds.evolve_every_sessions` 比较；待验证改进按 `applied_sessions`/`applied_session` 旧计数或验证 `applied_at` 之后聚合会话数达到 `verify_after_sessions` 判定；SessionStart hook 输出 `hookSpecificOutput.additionalContext`（≤1 行），无提醒时静默。
+
+## 6. `.harness/state.json`
+
+```json
+{
+  "v": 1,
+  "iteration": 0,
+  "last_evolve": null,
+  "sessions_since_evolve": 0,
+  "sessions": {
+    "<session_id>": {
+      "offset": 0,
+      "last_ts": "2026-12-30T10:00:00+00:00",
+      "turn": 3,
+      "assistant_seen": true
+    }
+  },
+  "baseline": null,
+  "setup": {
+    "claude_md_created": false,
+    "claude_md_existed": true,
+    "claude_md_trailing_newline": true,
+    "settings_backup": ".claude/settings.json.ahac-bak"
+  }
+}
+```
+
+- `sessions[session_id]` 由观测 hook 维护已读 transcript 字节偏移（增量解析）；
+- `setup` keys：`claude_md_created` / `claude_md_existed` / `claude_md_trailing_newline` / `settings_backup`（卸载时用于还原 CLAUDE.md）；`goal_set` 在 `.harness/config.json` 的 `setup` 中（见第 5 节），不写入 `state.json`；
+- `baseline`/`baseline_metrics` 存报告对比用基线指标（CLI 不自动写，可由协议流程写入）；`iteration`/`last_evolve` 亦可由协议流程更新（兼容读取 `generation`/`evolve_count`）。
+
+## 7. `.harness/capability-manifest.json`
+
+```json
+{
+  "v": 1,
+  "skills": [
+    {
+      "kind": "build",
+      "name": "build-myproj",
+      "path": ".claude/skills/build-myproj/SKILL.md",
+      "status": "generated",
+      "command": "npm run build",
+      "verified": "verified",
+      "evidence": "20261230100000-cap-build",
+      "source": "package.json scripts.build",
+      "verified_at": "2026-12-30T10:00:00+08:00",
+      "notes": "实测通过"
+    }
+  ]
+}
+```
+
+`kind` ∈ `build|run|debug|test`；`status` ∈ `reused|generated`；`verified` ∈ `verified|inferred|unknown`；`evidence` 为证据 id 或 null。
+
+## 8. `plans/` 待办格式
+
+路径 `plans/YYYYMMDD-简述.md`，附件目录 `plans/<去 .md 名>/`，归档目录 `plans/已归档/`。
+
+```markdown
+---
+type: bug
+status: in_progress
+priority: P1
+created: 2026-12-30
+---
+
+# 标题
+
+## 背景
+## 目标
+## 设计
+## 任务
+## 验证
+## 当前状态 / 下一步
+## 进展
+- 2026-12-30 10:00:00 创建待办
+```
+
+- frontmatter 必填 `type` / `status` / `priority` / `created`；`status` ∈ `draft|in_progress|needs-manual-verify|done|checked|aborted`（生命周期 `draft` → `in_progress` → `done`（完成等待校验）→ `checked`（已校验通过）→ 归档，`aborted` 可中止归档；仅 `checked`/`aborted` 会被归档，`done` 等其余状态留在 `plans/` 顶层）；
+- 章节固定顺序：`背景` → `目标` → `设计` → `任务` → `验证` → `当前状态 / 下一步` → `进展`（`当前状态/下一步` 等价）；未知/重复章节报错；
+- `进展` 每条非空行（列表项去 `- ` 后）须以 `YYYY-MM-DD HH:MM:SS` 真实时间戳开头；
+- `type: bug` + `status: done|checked` 须有真实验证记录：存在证据 id / `evidence/<id>/record.json` 路径、用户验证关键词（`用户验证`/`验证人`/`验收`/`验证轮次`/`轮次`）+ 明确「通过」（排除`不通过`/`未通过`）、或引用同名附件目录媒体文件（`.png/.jpg/.jpeg/.gif/.webp/.mp4/.mov/.mkv`）；
+- `status: checked`（任意 type）须固化校验证据：`验证` 章节引用存在的 `.harness/ledger/evidence/<id>/record.json` 或同名附件目录 `plans/<去 .md 名>/` 中已存在的持久文件；且不得引用临时目录路径（`tmp/`、`temp/`、`/tmp/`、`%TEMP%`、`%TMP%`、`AppData\Local\Temp` 等），否则 `plans check` 报错并拒绝归档。
+
+## 9. 规则区块与生成标记（与代码常量一致）
+
+- 项目指令文件（`CLAUDE.md`）ahac 指令区块：起始 `<!-- ahac:begin -->`，结束 `<!-- ahac:end -->`（`setup_cmd.BLOCK_BEGIN` / `BLOCK_END`）；区块外用户内容保留。
+- 常驻经验规则文件 `.claude/rules/ahac-experience.md`（`experience.RULES_REL`）：同样使用 `<!-- ahac:begin -->` 与 `<!-- ahac:end -->` 标记区块，只替换区块内内容。
+- 能力 skill 生成标记：`<!-- ahac:generated -->`（`capabilities.GENERATED_MARKER`），写入 `.claude/skills/<kind>-<slug>/SKILL.md` 头部；带此标记的 skill 不再被当作可复用 skill。
+- `.claude/settings.json` 中 ahac hook 条目带 `"ahac": true` 标识（外层条目与内层 hook 均有），默认注册 `Stop`/`SessionEnd`；显式 `setup --reminders` 才额外注册 `SessionStart`；uninstall 扫描全部事件按键按标识精确移除（含 SessionStart）；备份文件 `.claude/settings.json.ahac-bak`。
+- `.claude/commands/ahac.md` 也带 `<!-- ahac:generated -->` 标记。
+
+## 10. 其他目录与文件
+
+- `.harness/ledger/snapshots/<imp_id>/manifest.json`：`{id, ts, files:[{path, existed, before_sha256}], after_sha256:{path: sha256|null}}`；快照原始文件位于 `snapshots/<imp_id>/files/<path>`。
+- `.harness/ledger/patches/<imp_id>.patch`：`difflib` 统一 diff（文本文件；二进制跳过）。
+- `.harness/ledger/observations.md`：`- YYYY-MM-DD HH:MM:SS <观察内容>（来源：agent/用户）`。
+- `.harness/ledger/generalizations.md`：`- YYYY-MM-DD HH:MM:SS <模式>（evidence: <路径/id>）`。
+- `.harness/scripts/`：setup 复制的 `ahac.py`、`observe_hook.py`、`lib/`（自包含运行）。

@@ -1,0 +1,22 @@
+---
+description: 用户主动触发 ahac 自我迭代 harness（help / setup / evolve / issue / capabilities / experience / value / report / archive / revert / uninstall）
+---
+
+<!-- ahac:generated -->
+# /ahac 命令
+
+按 `$ARGUMENTS` 路由到 ahac 自我迭代 harness 协议（详见 skill `ahac` 的 `SKILL.md` 与 `references/`）：
+
+- 空 / `help`：列出本表每个命令的作用与用法，并附当前 `.harness/` 状态摘要（只读）。
+- `setup [目标]`：新项目初始化——扫描项目、确认工作目标，创建 `.harness/`、观测 hook、指令区块与 `/ahac` 命令，并识别/生成能力 skill；幂等，已接入项目可重复运行（`--reminders` 开启可选提醒）。
+- `evolve`：回顾上次以来的会话与台账，产出带证据/指标的改进候选并应用（低风险自动、高风险先确认），到期用指标验证有效/无效，整理经验与待办，最后给出摘要。
+- `issue <描述>`：问题跟进——先建 `plans/` 待办，落真实证据，修复并验证，完成后自动归档。
+- `capabilities [--verify]`：识别构建/运行/调试/测试能力 skill，复用已有，缺才生成并实测。
+- `experience [add|lookup|hit|list|promote|demote] <slug>`：分层经验——登记、查阅提权、命中、升为常驻规则、降级。
+- `value [list|recheck]`：查看改进/经验的价值分；`recheck` 周期复检标 stale 并给回滚/降级/裁剪建议。
+- `report`：生成只读迭代报告（指标基线对比、价值分表、经验净价值、harness ROI）。
+- `archive`：把 `status: checked/aborted` 的 `plans/` 待办连同同名附件目录归档到 `plans/已归档/`；`done` 留在 `plans/` 等待校验（置 `checked` 需固化校验证据到持久位置，禁止临时目录）。
+- `revert <imp_id>`：按快照回滚某项改进（文件漂移默认拒绝，`--force` 覆盖）。
+- `uninstall [--revert-all] [--purge]`：移除 ahac 注入的 hooks 与指令区块；默认保留台账与改进。
+
+约束：只在用户触发时执行；不自动 git commit / push；不修改与目标无关的产品代码。

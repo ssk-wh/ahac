@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "observe": {
+    "enabled": true
+  },
+  "reminders": {
+    "enabled": false
+  },
+  "thresholds": {
+    "evolve_every_sessions": 8,
+    "verify_after_sessions": 4,
+    "min_improve_pct": 10,
+    "experience_promote": 3,
+    "experience_cap": 12,
+    "experience_decay": 0.985
+  },
+  "setup": {
+    "goal_set": false
+  }
+}

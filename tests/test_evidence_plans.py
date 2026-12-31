@@ -1,0 +1,773 @@
+"""Task 6 测试：证据落盘与 plans 待办校验/自动归档。"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+from lib import evidence, plans_cmd  # noqa: E402
+from tests.helpers import make_project, run_cli  # noqa: E402
+
+EVIDENCE_REL = ".harness/ledger/evidence"
+ARCHIVE_DIR_NAME = "已归档"
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+ID_RE = re.compile(r"^\d{14}-[A-Za-z0-9_-]+$")
+
+
+def py_cmd(code: str) -> str:
+    """跨平台可执行命令：显式使用当前解释器路径并加引号。"""
+    return '"{}" -c "{}"'.format(sys.executable, code)
+
+
+def write_text(path: Path, text: str) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(str(path), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    return path
+
+
+def make_doc(
+    type_: str = "feature",
+    status: str = "in_progress",
+    priority: str = "P1",
+    created: str = "2026-12-30",
+    title: str = "测试待办",
+    background: str = "背景说明",
+    goal: str = "- 目标一",
+    design: str = "设计说明",
+    tasks: str = "- [ ] 任务一",
+    verify: str = "（验证方式与证据）",
+    state: str = "- 下一步动作",
+    progress: str = "- 2026-12-30 12:00:00 创建待办",
+    sections: list | None = None,
+    progress_heading: str = "当前状态 / 下一步",
+) -> str:
+    """拼一份待办文档；``sections`` 可传自定义顺序的 (heading, body) 列表。"""
+    fm = (
+        "---\n"
+        "type: {}\n"
+        "status: {}\n"
+        "priority: {}\n"
+        "created: {}\n"
+        "---\n\n"
+    ).format(type_, status, priority, created)
+    if sections is None:
+        sections = [
+            ("背景", background),
+            ("目标", goal),
+            ("设计", design),
+            ("任务", tasks),
+            ("验证", verify),
+            (progress_heading, state),
+            ("进展", progress),
+        ]
+    parts = [fm, "# " + title + "\n"]
+    for heading, body in sections:
+        parts.append("\n## {}\n{}\n".format(heading, body))
+    return "".join(parts)
+
+
+def make_plan(root: Path, name: str, text: str) -> Path:
+    path = root / "plans" / (name if name.endswith(".md") else name + ".md")
+    return write_text(path, text)
+
+
+def fake_evidence_id(prefix: str = "20261230120000") -> str:
+    return prefix + "-fake"
+
+
+class EvidenceTest(unittest.TestCase):
+    def test_evidence_add_records_exit_and_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            ok_cmd = py_cmd("print(1)")
+            rec_ok = evidence.add_evidence(root, ok_cmd, "ok")
+
+            self.assertEqual(rec_ok["exit_code"], 0)
+            self.assertIn("1", rec_ok["stdout_head"])
+            self.assertLessEqual(len(rec_ok["stdout_head"]), 2000)
+            self.assertLessEqual(len(rec_ok["stderr_head"]), 2000)
+            self.assertRegex(rec_ok["stdout_sha256"], HEX64)
+            self.assertRegex(rec_ok["stderr_sha256"], HEX64)
+            self.assertEqual(rec_ok["cmd"], ok_cmd)
+            self.assertEqual(rec_ok["cwd"], str(root.resolve()))
+            self.assertRegex(rec_ok["id"], ID_RE)
+            self.assertTrue(rec_ok["id"].endswith("-ok"))
+            self.assertTrue(rec_ok["ts"])
+
+            rec_path = root / EVIDENCE_REL / rec_ok["id"] / "record.json"
+            self.assertTrue(rec_path.is_file(), "证据 record.json 未落盘")
+            on_disk = json.loads(rec_path.read_text(encoding="utf-8"))
+            self.assertEqual(on_disk, rec_ok)
+
+            fail_cmd = py_cmd("import sys; sys.exit(3)")
+            rec_fail = evidence.add_evidence(root, fail_cmd, "fail")
+            self.assertEqual(rec_fail["exit_code"], 3)
+            self.assertRegex(rec_fail["stderr_sha256"], HEX64)
+            self.assertNotEqual(rec_fail["id"], rec_ok["id"])
+            self.assertTrue((root / EVIDENCE_REL / rec_fail["id"] / "record.json").is_file())
+
+            # 同名 tag 同秒再次执行：id 追加 -2 后缀，不覆盖旧证据（固定时钟保证确定性）
+            real_datetime = evidence.datetime
+
+            class _FixedDateTime(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return cls(2026, 12, 30, 12, 0, 0, tzinfo=tz)
+
+            try:
+                evidence.datetime = _FixedDateTime
+                rec_dup1 = evidence.add_evidence(root, ok_cmd, "dup")
+                rec_dup2 = evidence.add_evidence(root, ok_cmd, "dup")
+            finally:
+                evidence.datetime = real_datetime
+            self.assertEqual(rec_dup1["id"], "20261230120000-dup")
+            self.assertEqual(rec_dup2["id"], "20261230120000-dup-2")
+            self.assertTrue((root / EVIDENCE_REL / rec_dup1["id"] / "record.json").is_file())
+            self.assertTrue((root / EVIDENCE_REL / rec_dup2["id"] / "record.json").is_file())
+
+    def test_evidence_timeout_records_no_exit_code_with_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+
+            def slow_runner(cmd: str, cwd: str, timeout: int):
+                raise subprocess.TimeoutExpired(cmd, timeout)
+
+            rec = evidence.add_evidence(root, "slow-cmd", "slow", runner=slow_runner, timeout=1)
+            self.assertIsNone(rec["exit_code"])
+            self.assertIn("timeout", rec.get("error", ""))
+            self.assertTrue((root / EVIDENCE_REL / rec["id"] / "record.json").is_file())
+
+    def test_evidence_exec_error_records_no_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+
+            def broken_runner(cmd: str, cwd: str, timeout: int):
+                raise OSError("boom")
+
+            rec = evidence.add_evidence(root, "cmd", "err", runner=broken_runner)
+            self.assertIsNone(rec["exit_code"])
+            self.assertIn("OSError", rec.get("error", ""))
+
+    def test_evidence_runner_type_error_not_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            calls = []
+
+            def bad_runner(cmd: str, cwd: str, timeout: int):
+                calls.append(cmd)
+                raise TypeError("runner internal bug")
+
+            rec = evidence.add_evidence(root, "cmd-once", "typeerr", runner=bad_runner)
+            self.assertEqual(len(calls), 1, "TypeError 不应触发重复执行")
+            self.assertIsNone(rec["exit_code"])
+            self.assertIn("TypeError", rec.get("error", ""))
+
+
+class PlansCheckTest(unittest.TestCase):
+    def test_check_valid_doc_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            rec = evidence.add_evidence(root, py_cmd("print('ok')"), "verify-fix")
+            doc = make_doc(
+                type_="bug",
+                status="done",
+                verify="- 修复后重新运行测试通过，证据 id: {}".format(rec["id"]),
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 done",
+            )
+            path = make_plan(root, "20261230-bug-demo", doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+            # 传 str 路径也接受
+            self.assertEqual(plans_cmd.check(root, str(path)), [])
+
+    def test_check_valid_doc_without_space_around_slash_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(status="in_progress", progress_heading="当前状态/下一步")
+            path = make_plan(root, "20261230-demo", doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+
+    def test_check_bad_section_order_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            sections = [
+                ("背景", "背景说明"),
+                ("设计", "设计说明"),
+                ("目标", "- 目标一"),
+                ("任务", "- [ ] 任务一"),
+                ("验证", "无"),
+                ("当前状态 / 下一步", "- 下一步"),
+                ("进展", "- 2026-12-30 12:00:00 创建待办"),
+            ]
+            doc = make_doc(status="in_progress", sections=sections)
+            path = make_plan(root, "20261230-bad-order", doc)
+            problems = plans_cmd.check(root, path)
+            self.assertTrue(problems, "章节乱序应报问题")
+            joined = "\n".join(problems)
+            self.assertIn("顺序", joined)
+
+    def test_check_missing_section_and_frontmatter_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            sections = [
+                ("背景", "背景说明"),
+                ("目标", "- 目标一"),
+                ("设计", "设计说明"),
+                ("任务", "- [ ] 任务一"),
+                ("验证", "无"),
+                ("当前状态 / 下一步", "- 下一步"),
+            ]
+            doc = make_doc(status="in_progress", sections=sections)
+            path = make_plan(root, "20261230-missing-progress", doc)
+            problems = plans_cmd.check(root, path)
+            self.assertTrue(any("进展" in p for p in problems), problems)
+
+            # 缺 frontmatter 字段
+            no_priority = make_doc(status="draft").replace("priority: P1\n", "")
+            path2 = make_plan(root, "20261230-no-priority", no_priority)
+            problems2 = plans_cmd.check(root, path2)
+            self.assertTrue(any("priority" in p for p in problems2), problems2)
+
+            # status 非法
+            bad_status = make_doc(status="weird")
+            path3 = make_plan(root, "20261230-bad-status", bad_status)
+            problems3 = plans_cmd.check(root, path3)
+            self.assertTrue(any("status" in p for p in problems3), problems3)
+
+            # 文件不存在
+            problems4 = plans_cmd.check(root, root / "plans" / "nope.md")
+            self.assertTrue(problems4)
+
+    def test_check_progress_lines_need_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(
+                progress="- 2026-12-30 12:00:00 创建待办\n- 没有时间戳的一行",
+            )
+            path = make_plan(root, "20261230-no-ts", doc)
+            problems = plans_cmd.check(root, path)
+            self.assertTrue(problems)
+            self.assertTrue(any("时间戳" in p for p in problems), problems)
+
+            # 时间戳格式非法（月份越界）也报
+            doc2 = make_doc(progress="- 2026-13-40 25:61:61 坏时间戳")
+            path2 = make_plan(root, "20261230-bad-ts", doc2)
+            problems2 = plans_cmd.check(root, path2)
+            self.assertTrue(problems2, "非法时间戳应报问题")
+
+    def test_check_user_verification_table_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            verify = (
+                "用户验证轮次：\n\n"
+                "| 轮次 | 日期时间 | 验证人 | 操作/场景 | 结果 |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| 1 | 2026-12-30 13:00:00 | 用户 | 真机复现 | 通过 |\n"
+            )
+            doc = make_doc(type_="bug", status="done", verify=verify)
+            path = make_plan(root, "20261230-user-verify", doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+
+    def test_check_media_attachment_passes_as_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            stem = "20261230-media"
+            write_text(
+                root / "plans" / stem / "01-修复后截图.png",
+                "fake-png",
+            )
+            doc = make_doc(
+                type_="bug",
+                status="done",
+                verify="人工审核截图：`plans/{}/01-修复后截图.png`".format(stem),
+            )
+            path = make_plan(root, stem, doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+
+            # 附件存在但验证章节未提及时仍拒绝
+            doc2 = make_doc(type_="bug", status="done", verify="已验证")
+            path2 = make_plan(root, stem + "-unmentioned", doc2)
+            write_text(
+                root / "plans" / (stem + "-unmentioned") / "01.png",
+                "fake-png",
+            )
+            problems = plans_cmd.check(root, path2)
+            self.assertTrue(any("验证记录" in p for p in problems), problems)
+
+    def test_check_fake_evidence_id_without_record_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(
+                type_="bug",
+                status="checked",
+                verify="已验证，证据 id: {}".format(fake_evidence_id()),
+            )
+            path = make_plan(root, "20261230-bug-fake-evidence", doc)
+            problems = plans_cmd.check(root, path)
+            self.assertTrue(any("验证记录" in p for p in problems), problems)
+
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(len(result["refused"]), 1)
+            refused = result["refused"][0]
+            self.assertEqual(refused["path"], "plans/20261230-bug-fake-evidence.md")
+            self.assertTrue(any("验证记录" in r for r in refused["reasons"]), refused)
+            self.assertTrue(path.is_file())
+
+    def test_check_failed_user_verification_round_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            verify_fail = (
+                "用户验证轮次：\n\n"
+                "| 轮次 | 日期时间 | 验证人 | 操作/场景 | 结果 |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| 1 | 2026-12-30 13:00:00 | 用户 | 真机复现 | 不通过 |\n"
+            )
+            doc_fail = make_doc(type_="bug", status="done", verify=verify_fail)
+            path_fail = make_plan(root, "20261230-user-verify-fail", doc_fail)
+            problems = plans_cmd.check(root, path_fail)
+            self.assertTrue(any("验证记录" in p for p in problems), problems)
+
+            verify_pass = verify_fail.replace("不通过", "通过")
+            doc_pass = make_doc(type_="bug", status="done", verify=verify_pass)
+            path_pass = make_plan(root, "20261230-user-verify-pass", doc_pass)
+            self.assertEqual(plans_cmd.check(root, path_pass), [])
+
+    def test_check_non_bug_done_doc_needs_no_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(type_="docs", status="done", verify="已完成")
+            path = make_plan(root, "20261230-docs-done", doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+
+    def test_check_needs_manual_verify_bug_doc_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(
+                type_="bug",
+                status="needs-manual-verify",
+                verify="无法实测（缺真机）；待人工复验：在真实大屏执行场景 1",
+                progress="- 2026-12-30 12:00:00 创建待办\n"
+                "- 2026-12-30 12:20:00 置为 needs-manual-verify，待人工复验",
+            )
+            path = make_plan(root, "20261230-bug-manual", doc)
+            self.assertEqual(
+                plans_cmd.check(root, path),
+                [],
+                "needs-manual-verify 是合法状态，且不要求验证记录",
+            )
+
+    def test_check_accepts_checked_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            self.assertIn("checked", plans_cmd.ALLOWED_STATUS)
+            self.assertNotIn("done", plans_cmd.ARCHIVE_STATUS)
+            self.assertIn("checked", plans_cmd.ARCHIVE_STATUS)
+            self.assertIn("aborted", plans_cmd.ARCHIVE_STATUS)
+            rec = evidence.add_evidence(root, py_cmd("print('ok')"), "checked-ok")
+            doc = make_doc(
+                type_="bug",
+                status="checked",
+                verify="- 修复后测试通过，证据 id: {}".format(rec["id"]),
+                progress="- 2026-12-30 12:00:00 创建待办\n"
+                "- 2026-12-30 12:10:00 置为 done 等待校验\n"
+                "- 2026-12-30 12:20:00 校验通过，置为 checked",
+            )
+            path = make_plan(root, "20261230-bug-checked", doc)
+            self.assertEqual(plans_cmd.check(root, path), [])
+
+            # 仅 done 的 checked 证据仍合法；但 checked 的固化证据规则只对 checked 强制
+            tmp_doc = make_plan(
+                root,
+                "20261230-bug-checked-nov",
+                make_doc(
+                    type_="bug",
+                    status="checked",
+                    verify="仅口头声称已校验通过",
+                ),
+            )
+            problems = plans_cmd.check(root, tmp_doc)
+            self.assertTrue(any("固化校验证据" in p for p in problems), problems)
+            self.assertFalse(any("status" in p for p in problems), problems)
+
+    def test_checked_requires_persistent_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            # 任意 type 置 checked 都必须固化校验证据（不能仅文字声明）
+            doc = make_doc(type_="feature", status="checked", verify="已完成，校验通过")
+            path = make_plan(root, "20261230-feat-checked-no-evidence", doc)
+            problems = plans_cmd.check(root, path)
+            self.assertTrue(any("固化校验证据" in p for p in problems), problems)
+
+            # bug 仅有用户验证轮次表格、无持久化产物 → 仍拒绝 checked
+            verify_table = (
+                "用户验证轮次：\n\n"
+                "| 轮次 | 日期时间 | 验证人 | 操作/场景 | 结果 |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| 1 | 2026-12-30 13:00:00 | 用户 | 真机复现 | 通过 |\n"
+            )
+            bug_doc = make_doc(type_="bug", status="checked", verify=verify_table)
+            bug_path = make_plan(root, "20261230-bug-checked-table-only", bug_doc)
+            bug_problems = plans_cmd.check(root, bug_path)
+            self.assertTrue(
+                any("固化校验证据" in p for p in bug_problems), bug_problems
+            )
+
+            # 归档同样拒绝（不移动文档）
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(
+                sorted(item["path"] for item in result["refused"]),
+                [
+                    "plans/20261230-bug-checked-table-only.md",
+                    "plans/20261230-feat-checked-no-evidence.md",
+                ],
+            )
+            self.assertTrue(path.is_file())
+            self.assertTrue(bug_path.is_file())
+
+            # 同名附件目录里的持久文件（非媒体也可，如日志）被验证章节引用 → 通过
+            stem = "20261230-feat-checked-log"
+            write_text(root / "plans" / stem / "check.log", "all checks passed\n")
+            ok_doc = make_doc(
+                type_="feature",
+                status="checked",
+                verify="复核日志：`plans/{}/check.log`，校验通过".format(stem),
+            )
+            ok_path = make_plan(root, stem, ok_doc)
+            self.assertEqual(plans_cmd.check(root, ok_path), [])
+
+    def test_checked_refuses_temp_evidence_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            cases = [
+                ("tmp-path", "校验截图：tmp/screenshot.png"),
+                (
+                    "win-temp",
+                    "校验截图：C:\\Users\\dev\\AppData\\Local\\Temp\\shot.png",
+                ),
+                ("env-temp", "校验截图：%TEMP%/shot.png"),
+                ("unix-tmp", "校验截图：/tmp/shot.png"),
+            ]
+            for name, verify in cases:
+                stem = "20261230-" + name
+                doc = make_doc(type_="feature", status="checked", verify=verify)
+                path = make_plan(root, stem, doc)
+                problems = plans_cmd.check(root, path)
+                self.assertTrue(
+                    any("临时目录" in p for p in problems),
+                    "{}: {}".format(name, problems),
+                )
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(len(result["refused"]), len(cases))
+            for name, _ in cases:
+                self.assertTrue(
+                    (root / "plans" / ("20261230-" + name + ".md")).is_file(),
+                    "临时目录证据的待办不应被归档",
+                )
+
+            # 即使同时存在持久证据，验证章节仍引用临时路径也拒绝
+            stem = "20261230-temp-mixed"
+            write_text(root / "plans" / stem / "ok.log", "ok\n")
+            mixed_doc = make_doc(
+                type_="feature",
+                status="checked",
+                verify="日志 ok.log 通过；中间截图 tmp/mid.png",
+            )
+            mixed_path = make_plan(root, stem, mixed_doc)
+            mixed_problems = plans_cmd.check(root, mixed_path)
+            self.assertTrue(
+                any("临时目录" in p for p in mixed_problems), mixed_problems
+            )
+
+            # 普通词 template 不误判为临时目录
+            stem_ok = "20261230-template-ok"
+            write_text(root / "plans" / stem_ok / "check.log", "ok\n")
+            ok_doc = make_doc(
+                type_="feature",
+                status="checked",
+                verify="按 template 规范完成校验，日志 check.log",
+            )
+            ok_path = make_plan(root, stem_ok, ok_doc)
+            self.assertEqual(plans_cmd.check(root, ok_path), [])
+
+
+class PlansArchiveTest(unittest.TestCase):
+    def test_done_bug_doc_not_archived_until_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            rec = evidence.add_evidence(root, py_cmd("print('ok')"), "done-wait")
+            stem = "20261230-bug-done-wait"
+            doc = make_doc(
+                type_="bug",
+                status="done",
+                verify="证据 id: {}".format(rec["id"]),
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:10:00 置为 done",
+            )
+            path = make_plan(root, stem, doc)
+            # done 仅校验验证记录，格式/记录通过
+            self.assertEqual(plans_cmd.check(root, path), [])
+
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(result["refused"], [])
+            self.assertIn("plans/{}.md".format(stem), result["skipped"])
+            self.assertTrue(path.is_file(), "done 待办应留在 plans/ 顶层等待校验")
+            self.assertFalse(
+                (root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).exists()
+            )
+
+    def test_checked_doc_with_persistent_evidence_archived(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            stem = "20261230-docs-checked"
+            write_text(root / "plans" / stem / "verify.log", "all green\n")
+            doc = make_doc(
+                type_="docs",
+                status="checked",
+                verify="校验日志：`plans/{}/verify.log`，已校验通过".format(stem),
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:40:00 校验通过",
+            )
+            md_path = make_plan(root, stem, doc)
+            self.assertEqual(plans_cmd.check(root, md_path), [])
+
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["refused"], [])
+            self.assertEqual(len(result["archived"]), 1)
+            self.assertEqual(result["archived"][0]["src"], "plans/{}.md".format(stem))
+            self.assertTrue(
+                (root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).is_file()
+            )
+            self.assertTrue(
+                (root / "plans" / ARCHIVE_DIR_NAME / stem / "verify.log").is_file()
+            )
+            self.assertFalse(md_path.exists())
+
+    def test_archive_refuses_checked_bug_without_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(
+                type_="bug",
+                status="checked",
+                verify="已验证（无证据）",
+            )
+            path = make_plan(root, "20261230-bug-no-evidence", doc)
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(len(result["refused"]), 1)
+            refused = result["refused"][0]
+            self.assertEqual(refused["path"], "plans/20261230-bug-no-evidence.md")
+            self.assertTrue(any("验证记录" in r for r in refused["reasons"]), refused)
+            self.assertTrue(any("固化校验证据" in r for r in refused["reasons"]), refused)
+            self.assertTrue(path.is_file(), "被拒绝的待办不应被移动")
+            self.assertFalse((root / "plans" / ARCHIVE_DIR_NAME / path.name).exists())
+
+    def test_archive_moves_doc_with_attached_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            rec = evidence.add_evidence(root, py_cmd("print('ok')"), "fix")
+            stem = "20261230-bug-fixed"
+            write_text(root / "plans" / stem / "01-修复后.png", "fake-png")
+            doc = make_doc(
+                type_="bug",
+                status="checked",
+                verify="证据 id: {}；截图 `plans/{}/01-修复后.png`".format(rec["id"], stem),
+                progress="- 2026-12-30 12:00:00 创建待办\n- 2026-12-30 12:30:00 完成并校验通过",
+            )
+            md_path = make_plan(root, stem, doc)
+
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["refused"], [])
+            self.assertEqual(len(result["archived"]), 1)
+            entry = result["archived"][0]
+            self.assertEqual(entry["src"], "plans/{}.md".format(stem))
+            self.assertEqual(entry["dst"], "plans/{}/{}.md".format(ARCHIVE_DIR_NAME, stem))
+            self.assertFalse(md_path.exists())
+            self.assertTrue(
+                (root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).is_file()
+            )
+            self.assertTrue(
+                (root / "plans" / ARCHIVE_DIR_NAME / stem / "01-修复后.png").is_file()
+            )
+            self.assertFalse((root / "plans" / stem).exists())
+
+    def test_archive_aborted_moves_without_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            doc = make_doc(type_="chore", status="aborted", verify="未验证（中止）")
+            make_plan(root, "20261230-aborted", doc)
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["refused"], [])
+            self.assertEqual(len(result["archived"]), 1)
+            self.assertTrue(
+                (root / "plans" / ARCHIVE_DIR_NAME / "20261230-aborted.md").is_file()
+            )
+
+    def test_archive_conflict_suffix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            stem = "20261230-conflict"
+            archived = root / "plans" / ARCHIVE_DIR_NAME
+            # 已归档里已有同名文档与同名目录
+            write_text(archived / (stem + ".md"), "# 旧归档\n")
+            write_text(archived / stem / "old.txt", "old")
+            write_text(root / "plans" / stem / "new.png", "fake-png")
+            doc = make_doc(
+                type_="docs",
+                status="checked",
+                verify="附件 new.png，已校验通过",
+            )
+            make_plan(root, stem, doc)
+
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["refused"], [])
+            self.assertEqual(len(result["archived"]), 1)
+            entry = result["archived"][0]
+            self.assertEqual(
+                entry["dst"], "plans/{}/{}-2.md".format(ARCHIVE_DIR_NAME, stem)
+            )
+            self.assertTrue((archived / (stem + "-2.md")).is_file())
+            self.assertTrue((archived / (stem + "-2") / "new.png").is_file())
+            # 原有归档保持不变
+            self.assertEqual((archived / (stem + ".md")).read_text(encoding="utf-8"), "# 旧归档\n")
+            self.assertTrue((archived / stem / "old.txt").is_file())
+
+    def test_archive_skips_in_progress_and_other_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            make_plan(root, "20261230-wip", make_doc(status="in_progress"))
+            make_plan(root, "20261230-draft", make_doc(status="draft"))
+            make_plan(
+                root,
+                "20261230-manual",
+                make_doc(type_="bug", status="needs-manual-verify"),
+            )
+            make_plan(
+                root,
+                "20261230-done",
+                make_doc(type_="bug", status="done", verify="已完成待校验"),
+            )
+            result = plans_cmd.archive(root)
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(result["refused"], [])
+            self.assertTrue((root / "plans" / "20261230-wip.md").is_file())
+            self.assertTrue((root / "plans" / "20261230-draft.md").is_file())
+            self.assertTrue((root / "plans" / "20261230-manual.md").is_file())
+            self.assertTrue((root / "plans" / "20261230-done.md").is_file())
+            self.assertFalse(
+                (root / "plans" / ARCHIVE_DIR_NAME / "20261230-manual.md").exists()
+            )
+            self.assertIn("plans/20261230-manual.md", result["skipped"])
+            self.assertIn("plans/20261230-done.md", result["skipped"])
+            self.assertEqual(len(result["skipped"]), 4)
+
+    def test_archive_doc_move_failure_rolls_back_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            stem = "20261230-rollback"
+            write_text(root / "plans" / stem / "01.png", "fake-png")
+            doc = make_doc(type_="docs", status="checked", verify="附件 01.png，已校验通过")
+            md_path = make_plan(root, stem, doc)
+            real_move = plans_cmd.shutil.move
+
+            def fail_on_md(src, dst, *args, **kwargs):
+                if str(src).endswith(".md"):
+                    raise OSError("simulated doc move failure")
+                return real_move(src, dst, *args, **kwargs)
+
+            plans_cmd.shutil.move = fail_on_md
+            try:
+                result = plans_cmd.archive(root)
+            finally:
+                plans_cmd.shutil.move = real_move
+
+            self.assertEqual(result["archived"], [])
+            self.assertEqual(len(result["refused"]), 1)
+            self.assertTrue(any("移动失败" in r for r in result["refused"][0]["reasons"]))
+            self.assertTrue(md_path.is_file(), "失败时文档应留在原处")
+            self.assertTrue((root / "plans" / stem / "01.png").is_file(), "附件目录应回滚")
+            self.assertFalse(
+                (root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).exists()
+            )
+            self.assertFalse((root / "plans" / ARCHIVE_DIR_NAME / stem).exists())
+
+    def test_archive_dry_run_reports_without_moving(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            stem = "20261230-dry"
+            write_text(root / "plans" / stem / "01.png", "fake-png")
+            doc = make_doc(type_="docs", status="checked", verify="附件 01.png，已校验通过")
+            make_plan(root, stem, doc)
+            result = plans_cmd.archive(root, dry_run=True)
+            self.assertEqual(len(result["archived"]), 1)
+            self.assertEqual(result["archived"][0]["src"], "plans/{}.md".format(stem))
+            self.assertTrue((root / "plans" / (stem + ".md")).is_file())
+            self.assertTrue((root / "plans" / stem / "01.png").is_file())
+            self.assertFalse((root / "plans" / ARCHIVE_DIR_NAME).exists())
+
+
+class EvidencePlansCliTest(unittest.TestCase):
+    def test_cli_evidence_add_and_plans_check_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            cmd = py_cmd("print('cli-ok')")
+            rc, out, err = run_cli(
+                ["evidence", "add", "--cmd", cmd, "--tag", "cli", "--json"], cwd=root
+            )
+            self.assertEqual(rc, 0, err)
+            rec = json.loads(out)
+            self.assertEqual(rec["exit_code"], 0)
+            self.assertIn("cli-ok", rec["stdout_head"])
+            self.assertTrue((root / EVIDENCE_REL / rec["id"] / "record.json").is_file())
+
+            stem = "20261230-cli-bug"
+            doc = make_doc(
+                type_="bug",
+                status="checked",
+                verify="证据 id: {}".format(rec["id"]),
+            )
+            make_plan(root, stem, doc)
+
+            rc, out, err = run_cli(["plans", "check", "plans/{}.md".format(stem), "--json"], cwd=root)
+            self.assertEqual(rc, 0, err)
+            payload = json.loads(out)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["problems"], [])
+
+            rc, out, err = run_cli(["plans", "archive", "--dry-run", "--json"], cwd=root)
+            self.assertEqual(rc, 0, err)
+            payload = json.loads(out)
+            self.assertEqual(len(payload["archived"]), 1)
+            self.assertTrue((root / "plans" / (stem + ".md")).is_file())
+
+            rc, out, err = run_cli(["plans", "archive", "--json"], cwd=root)
+            self.assertEqual(rc, 0, err)
+            payload = json.loads(out)
+            self.assertEqual(len(payload["archived"]), 1)
+            self.assertFalse((root / "plans" / (stem + ".md")).exists())
+            self.assertTrue((root / "plans" / ARCHIVE_DIR_NAME / (stem + ".md")).is_file())
+
+    def test_cli_plans_check_reports_problems_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_project(Path(tmp) / "proj")
+            bad = make_doc(progress="- 没有时间戳")
+            make_plan(root, "20261230-bad", bad)
+            rc, out, err = run_cli(["plans", "check", "plans/20261230-bad.md", "--json"], cwd=root)
+            self.assertNotEqual(rc, 0)
+            payload = json.loads(out)
+            self.assertFalse(payload["ok"])
+            self.assertTrue(payload["problems"])
+
+
+if __name__ == "__main__":
+    unittest.main()

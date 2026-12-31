@@ -1,0 +1,611 @@
+"""plans 待办文档校验与自动归档（设计 §5.9）。
+
+- ``check(root, path) -> list[str]``：校验 frontmatter 四字段（type/status/priority/created）、
+  固定章节顺序（标题 → 背景 → 目标 → 设计 → 任务 → 验证 → 当前状态 / 下一步 → 进展）、
+  「进展」行首时间戳；`type: bug` 且 `status` 为 done/checked 须有真实验证记录（证据引用、
+  用户验证轮次/表格，或验证章节提及同名附件目录中的媒体文件）；`status: checked`（已校验
+  通过，任意 type）还必须固化校验证据：验证章节引用已落盘证据 record.json 或同名附件目录
+  中存在的持久文件，且不得引用临时目录（tmp/temp/%TEMP% 等）下的证据。返回问题列表，空=通过。
+  ``status`` 允许 draft/in_progress/needs-manual-verify/done/checked/aborted；
+  `needs-manual-verify`（无法实测、待人工复验）仅校验格式，不要求验证记录；`done` 表示完成、
+  留在 `plans/` 等待校验，不自动归档。
+- ``archive(root, dry_run=False) -> dict``：遍历 `plans/*.md`，仅 `status` 为 checked/aborted 的
+  待办先过 ``check``，通过则连同同名附件目录移动到 `plans/已归档/`；目标同名冲突时文档与目录
+  同步追加 ``-2``、``-3`` 后缀；拒绝项进 ``refused: [{path, reasons}]``；其余状态（含 done、
+  needs-manual-verify、in_progress、draft）进 ``skipped``，留在 `plans/` 顶层不归档。
+- CLI：``ahac plans check <file> [--json]``、``ahac plans archive [--dry-run] [--json]``。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+PLANS_DIR = "plans"
+ARCHIVE_DIR_NAME = "已归档"
+EVIDENCE_REL = ".harness/ledger/evidence"
+
+REQUIRED_FRONTMATTER = ("type", "status", "priority", "created")
+ALLOWED_STATUS = (
+    "draft",
+    "in_progress",
+    "needs-manual-verify",
+    "done",
+    "checked",
+    "aborted",
+)
+ARCHIVE_STATUS = ("checked", "aborted")
+
+# 章节名按去除空白后的形式比较，因此 `当前状态 / 下一步` 与 `当前状态/下一步` 等价
+REQUIRED_SECTIONS = ("背景", "目标", "设计", "任务", "验证", "当前状态/下一步", "进展")
+SECTION_DISPLAY = {
+    "背景": "背景",
+    "目标": "目标",
+    "设计": "设计",
+    "任务": "任务",
+    "验证": "验证",
+    "当前状态/下一步": "当前状态 / 下一步",
+    "进展": "进展",
+}
+MEDIA_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov", ".mkv")
+
+HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
+H1_RE = re.compile(r"^#(?!#)\s+\S")
+BULLET_RE = re.compile(r"^[-*+]\s+(.*)$")
+TIMESTAMP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\s|$)")
+EVIDENCE_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(\d{8}\d{6})-[A-Za-z0-9_-]+")
+EVIDENCE_PATH_RE = re.compile(r"evidence/([^/`\s)\]]+)/record\.json")
+USER_VERIFY_KEYWORDS = ("用户验证", "验证人", "验收", "验证轮次", "轮次")
+PASS_RE = re.compile(r"(?<![不未])通过")
+# 临时目录路径引用（大小写不敏感）：tmp/、temp/、tmp\、temp\、%TEMP%、%TMP%
+# 要求带路径分隔符或环境变量包裹，避免把 "template" 等普通词误判为临时目录。
+TEMP_PATH_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:tmp|temp)[\\/]|%temp%|%tmp%"
+)
+
+
+# ---------------------------------------------------------------------------
+# 解析
+# ---------------------------------------------------------------------------
+
+
+def _normalize_heading(name: str) -> str:
+    return re.sub(r"\s+", "", name.strip())
+
+
+def _display_section(norm: str) -> str:
+    return SECTION_DISPLAY.get(norm, norm)
+
+
+def _split_frontmatter(text: str) -> Tuple[Optional[Dict[str, str]], List[str]]:
+    """拆出 YAML 简单 ``key: value`` frontmatter；无合法区块返回 (None, 全部行)。"""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, lines
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            meta: Dict[str, str] = {}
+            for raw in lines[1:i]:
+                line = raw.strip()
+                if not line or line.startswith("#") or ":" not in line:
+                    continue
+                key, value = line.split(":", 1)
+                key = key.strip()
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                    value = value[1:-1]
+                if key:
+                    meta[key] = value
+            return meta, lines[i + 1:]
+    return None, lines
+
+
+def _read_doc(path: Path) -> Tuple[Optional[Dict[str, str]], List[str], Optional[str]]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return None, [], "读取失败: {}: {}".format(exc.__class__.__name__, exc)
+    meta, body_lines = _split_frontmatter(text)
+    return meta, body_lines, None
+
+
+def _parse_sections(body_lines: List[str]) -> Tuple[bool, List[Tuple[str, str, str]]]:
+    """解析二级标题及正文；返回 (首行是否为 H1 标题, [(norm, raw, body_text)])。
+
+    忽略围栏代码块中的 ``##``。
+    """
+    title_ok = False
+    first_content_seen = False
+    sections: List[Tuple[str, str, int]] = []
+    current: Optional[Tuple[str, str]] = None
+    buf: List[str] = []
+    in_fence = False
+
+    def flush() -> None:
+        if current is not None:
+            sections.append((current[0], current[1], "\n".join(buf)))
+
+    for line in body_lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            if current is not None:
+                buf.append(line)
+            continue
+        if not in_fence:
+            heading = HEADING_RE.match(line)
+            if heading:
+                flush()
+                raw_name = heading.group(1).strip()
+                current = (_normalize_heading(raw_name), raw_name)
+                buf = []
+                first_content_seen = True
+                continue
+            if not first_content_seen and stripped:
+                first_content_seen = True
+                if H1_RE.match(stripped):
+                    title_ok = True
+                continue
+        if current is not None:
+            buf.append(line)
+    flush()
+    return title_ok, sections
+
+
+def _rel_posix(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _iter_attach_files(attach_dir: Path) -> List[Path]:
+    if not attach_dir.is_dir():
+        return []
+    files: List[Path] = []
+    try:
+        candidates = sorted(attach_dir.rglob("*"))
+    except OSError:
+        return []
+    for item in candidates:
+        try:
+            if item.is_file():
+                files.append(item)
+        except OSError:
+            continue
+    return files
+
+
+def _iter_media(attach_dir: Path) -> List[Path]:
+    return [
+        item
+        for item in _iter_attach_files(attach_dir)
+        if item.suffix.lower() in MEDIA_EXTS
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 校验
+# ---------------------------------------------------------------------------
+
+
+def _check_frontmatter(meta: Optional[Dict[str, str]]) -> List[str]:
+    if meta is None:
+        return ["缺少 frontmatter（文件开头 --- 区块）"]
+    problems: List[str] = []
+    for key in REQUIRED_FRONTMATTER:
+        if not meta.get(key):
+            problems.append("frontmatter 缺少字段: {}".format(key))
+    status = (meta.get("status") or "").strip().lower()
+    if status and status not in ALLOWED_STATUS:
+        problems.append(
+            "status 非法: {}（允许 {}）".format(status, "|".join(ALLOWED_STATUS))
+        )
+    return problems
+
+
+def _check_sections(
+    title_ok: bool, sections: List[Tuple[str, str, str]]
+) -> Tuple[List[str], Dict[str, str]]:
+    problems: List[str] = []
+    bodies: Dict[str, str] = {}
+    if not title_ok:
+        problems.append("缺少标题（H1，应位于 frontmatter 之后、章节之前）")
+
+    found_sequence: List[str] = []
+    for norm, raw_name, body in sections:
+        if norm in REQUIRED_SECTIONS:
+            if norm in bodies:
+                problems.append("章节重复: ## {}".format(_display_section(norm)))
+                continue
+            bodies[norm] = body
+            found_sequence.append(norm)
+        else:
+            problems.append(
+                "未知章节: ## {}（固定章节为 背景/目标/设计/任务/验证/当前状态 / 下一步/进展）".format(
+                    raw_name
+                )
+            )
+
+    for sec in REQUIRED_SECTIONS:
+        if sec not in bodies:
+            problems.append("缺少章节: ## {}".format(_display_section(sec)))
+
+    expected_order = [s for s in REQUIRED_SECTIONS if s in bodies]
+    if found_sequence != expected_order:
+        for actual, expected in zip(found_sequence, expected_order):
+            if actual != expected:
+                problems.append(
+                    "章节顺序错误: ## {} 应位于 ## {} 之前".format(
+                        _display_section(expected), _display_section(actual)
+                    )
+                )
+                break
+    return problems, bodies
+
+
+def _check_progress(progress_body: str) -> List[str]:
+    problems: List[str] = []
+    in_fence = False
+    for raw_line in progress_body.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped:
+            continue
+        if stripped.startswith("<!--") and stripped.endswith("-->"):
+            continue
+        content = stripped
+        bullet = BULLET_RE.match(content)
+        if bullet:
+            content = bullet.group(1).strip()
+        match = TIMESTAMP_RE.match(content)
+        if not match:
+            problems.append(
+                "进展 行缺少 YYYY-MM-DD HH:MM:SS 时间戳: {}".format(
+                    stripped[:60]
+                )
+            )
+            continue
+        try:
+            datetime.strptime(
+                "{} {}".format(match.group(1), match.group(2)),
+                "%Y-%m-%d %H:%M:%S",
+            )
+        except ValueError:
+            problems.append(
+                "进展 行时间戳非法（需为真实日期时间）: {}".format(stripped[:60])
+            )
+    return problems
+
+
+def _has_evidence_record(root: Path, verify_body: str) -> bool:
+    """验证章节是否引用了已落盘的真实证据（.harness/ledger/evidence/<id>/record.json 存在）。"""
+    evidence_root = root / EVIDENCE_REL
+    for match in EVIDENCE_ID_RE.finditer(verify_body):
+        if (evidence_root / match.group(0) / "record.json").is_file():
+            return True
+    if evidence_root.is_dir():
+        try:
+            for entry in evidence_root.iterdir():
+                if (
+                    entry.is_dir()
+                    and (entry / "record.json").is_file()
+                    and entry.name
+                    and re.search(
+                        r"(?<![A-Za-z0-9_])"
+                        + re.escape(entry.name)
+                        + r"(?![A-Za-z0-9_])",
+                        verify_body,
+                    )
+                ):
+                    return True
+        except OSError:
+            pass
+    for match in EVIDENCE_PATH_RE.finditer(verify_body):
+        if (evidence_root / match.group(1) / "record.json").is_file():
+            return True
+    return False
+
+
+def _has_persistent_evidence(root: Path, doc_path: Path, verify_body: str) -> bool:
+    """``status: checked`` 的固化校验证据判据：已落盘证据记录或同名附件目录中存在的持久文件。"""
+    if _has_evidence_record(root, verify_body):
+        return True
+    attach_dir = doc_path.parent / doc_path.stem
+    for item in _iter_attach_files(attach_dir):
+        if item.name and item.name in verify_body:
+            return True
+    return False
+
+
+def _temp_path_refs(verify_body: str) -> List[str]:
+    """返回验证章节中引用临时目录的路径片段（去重、保序）。"""
+    refs: List[str] = []
+    for match in TEMP_PATH_RE.finditer(verify_body):
+        token = match.group(0)
+        if token not in refs:
+            refs.append(token)
+    return refs
+
+
+def _has_verification_record(
+    root: Path, doc_path: Path, verify_body: str
+) -> bool:
+    """``type: bug`` + ``status`` 为 done/checked 的真实验证记录判据。"""
+    # ① 证据引用：必须是已落盘的真实证据（record.json 存在）
+    if _has_evidence_record(root, verify_body):
+        return True
+
+    # ② 用户验证轮次 / 表格（须有真实通过结论，排除「不通过」「未通过」）
+    if any(kw in verify_body for kw in USER_VERIFY_KEYWORDS) and PASS_RE.search(
+        verify_body
+    ):
+        return True
+
+    # ③ 同名附件目录中的媒体文件且在验证章节被提及
+    attach_dir = doc_path.parent / doc_path.stem
+    for media in _iter_media(attach_dir):
+        if media.name and media.name in verify_body:
+            return True
+    return False
+
+
+def check(root: Any, path: Any) -> List[str]:
+    """校验单份待办文档；返回问题列表（空=通过）。"""
+    root_path = Path(root).resolve()
+    doc_path = Path(path)
+    if not doc_path.is_absolute():
+        rooted = root_path / doc_path
+        doc_path = rooted if rooted.exists() else Path.cwd() / doc_path
+    if not doc_path.is_file():
+        return ["待办文档不存在: {}".format(_rel_posix(doc_path, root_path))]
+
+    meta, body_lines, error = _read_doc(doc_path)
+    if error:
+        return [error]
+    problems = _check_frontmatter(meta)
+    title_ok, raw_sections = _parse_sections(body_lines)
+    section_problems, bodies = _check_sections(title_ok, raw_sections)
+    problems.extend(section_problems)
+
+    if "进展" in bodies:
+        problems.extend(_check_progress(bodies["进展"]))
+
+    doc_type = ((meta or {}).get("type") or "").strip().lower()
+    status = ((meta or {}).get("status") or "").strip().lower()
+    if "验证" in bodies:
+        verify_body = bodies["验证"]
+        if status == "checked":
+            temp_refs = _temp_path_refs(verify_body)
+            if temp_refs:
+                problems.append(
+                    "校验证据不得位于临时目录（发现临时路径引用: {}）；"
+                    "请把校验证据固化到 .harness/ledger/evidence/<id>/record.json "
+                    "或同名附件目录 plans/<同名>/".format("、".join(temp_refs))
+                )
+            if not _has_persistent_evidence(root_path, doc_path, verify_body):
+                problems.append(
+                    "缺少固化校验证据（checked 待办需在「验证」章节引用已落盘证据 id "
+                    "或同名附件目录 plans/<同名>/ 中的持久文件；仅文字声明或临时目录不算）"
+                )
+        if (
+            doc_type == "bug"
+            and status in ("done", "checked")
+            and not _has_verification_record(root_path, doc_path, verify_body)
+        ):
+            problems.append(
+                "缺少验证记录/证据（done/checked 的 bug 待办需在「验证」章节给出已落盘证据 id、"
+                "用户验证轮次/表格，或引用同名附件目录中的截图/录屏等媒体文件）"
+            )
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# 自动归档
+# ---------------------------------------------------------------------------
+
+
+def _resolve_archive_target(
+    archive_dir: Path, md_path: Path
+) -> Tuple[Path, Path, int]:
+    stem = md_path.stem
+    suffix = 1
+    while True:
+        cand_stem = stem if suffix == 1 else "{}-{}".format(stem, suffix)
+        dst_md = archive_dir / (cand_stem + md_path.suffix)
+        dst_dir = archive_dir / cand_stem
+        if not dst_md.exists() and not dst_dir.exists():
+            return dst_md, dst_dir, suffix
+        suffix += 1
+
+
+def archive(root: Any, dry_run: bool = False) -> Dict[str, Any]:
+    """把 checked/aborted 且校验通过的待办连同同名附件目录归档到 ``plans/已归档/``。"""
+    root_path = Path(root).resolve()
+    plans_dir = root_path / PLANS_DIR
+    archive_dir = plans_dir / ARCHIVE_DIR_NAME
+    result: Dict[str, Any] = {
+        "dry_run": bool(dry_run),
+        "archived": [],
+        "refused": [],
+        "skipped": [],
+    }
+    if not plans_dir.is_dir():
+        return result
+
+    try:
+        entries = sorted(
+            p
+            for p in plans_dir.iterdir()
+            if p.is_file() and p.suffix.lower() == ".md"
+        )
+    except OSError:
+        return result
+
+    for md_path in entries:
+        rel = _rel_posix(md_path, root_path)
+        meta, _, error = _read_doc(md_path)
+        status = ((meta or {}).get("status") or "").strip().lower()
+        if error is not None or status not in ARCHIVE_STATUS:
+            result["skipped"].append(rel)
+            continue
+
+        problems = check(root_path, md_path)
+        if problems:
+            result["refused"].append({"path": rel, "reasons": problems})
+            continue
+
+        src_dir = plans_dir / md_path.stem
+        has_dir = src_dir.is_dir()
+        dst_md, dst_dir, suffix = _resolve_archive_target(archive_dir, md_path)
+        entry: Dict[str, Any] = {
+            "src": rel,
+            "dst": _rel_posix(dst_md, root_path),
+        }
+        if has_dir:
+            entry["dir_src"] = _rel_posix(src_dir, root_path)
+            entry["dir_dst"] = _rel_posix(dst_dir, root_path)
+        if suffix > 1:
+            entry["suffix"] = "-{}".format(suffix)
+
+        if not dry_run:
+            # 先移附件目录再移文档；文档移动失败则回滚附件目录，避免半归档状态。
+            moved_dir = False
+            try:
+                archive_dir.mkdir(parents=True, exist_ok=True)
+                if has_dir:
+                    shutil.move(str(src_dir), str(dst_dir))
+                    moved_dir = True
+                try:
+                    shutil.move(str(md_path), str(dst_md))
+                except Exception:
+                    if moved_dir:
+                        try:
+                            shutil.move(str(dst_dir), str(src_dir))
+                        except Exception:
+                            pass
+                    raise
+            except Exception as exc:  # shutil.Error/OSError 等一律拒绝本条，继续下一条
+                result["refused"].append(
+                    {
+                        "path": rel,
+                        "reasons": [
+                            "归档移动失败: {}: {}".format(exc.__class__.__name__, exc)
+                        ],
+                    }
+                )
+                continue
+        result["archived"].append(entry)
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def _resolve_cli_path(root_path: Path, raw: str) -> Path:
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate
+    rooted = root_path / candidate
+    if rooted.exists():
+        return rooted
+    cwd_candidate = Path.cwd() / candidate
+    return cwd_candidate if cwd_candidate.exists() else rooted
+
+
+def _format_archive(result: Dict[str, Any]) -> str:
+    prefix = "[dry-run] " if result.get("dry_run") else ""
+    lines: List[str] = []
+    archived = result.get("archived") or []
+    refused = result.get("refused") or []
+    skipped = result.get("skipped") or []
+    if not archived and not refused:
+        lines.append(
+            "{}无可归档待办（跳过 {} 个未到 checked/aborted 状态的文档）".format(
+                prefix, len(skipped)
+            )
+        )
+        return "\n".join(lines)
+    for entry in archived:
+        line = "{}已归档: {} -> {}".format(prefix, entry.get("src"), entry.get("dst"))
+        if entry.get("suffix"):
+            lines.append(line + "（同名冲突，追加后缀 {}）".format(entry["suffix"]))
+        else:
+            lines.append(line)
+    for item in refused:
+        lines.append("{}拒绝归档: {}".format(prefix, item.get("path")))
+        for reason in item.get("reasons") or []:
+            lines.append("  - {}".format(reason))
+    lines.append("{}跳过: {} 个".format(prefix, len(skipped)))
+    return "\n".join(lines)
+
+
+def run(args: Any) -> int:
+    """``ahac plans check <file>`` / ``ahac plans archive`` 处理函数。"""
+    root = getattr(args, "root_path", None)
+    if root is None:
+        root = getattr(args, "root", None) or "."
+    root_path = Path(root).resolve()
+    action = getattr(args, "action", None)
+    as_json = bool(getattr(args, "json", False))
+
+    if action is None:
+        print("ahac plans check <file> [--json]")
+        print("ahac plans archive [--dry-run] [--json]")
+        print(
+            "  check：校验待办格式/章节顺序/进展时间戳/验证记录；"
+            "archive：归档 checked/aborted 待办（done 留在 plans/ 等待校验）"
+        )
+        return 0
+
+    if action == "check":
+        raw_path = getattr(args, "path", None)
+        if not raw_path:
+            print("ahac plans check: 缺少待办文档路径", file=sys.stderr)
+            return 2
+        doc_path = _resolve_cli_path(root_path, raw_path)
+        problems = check(root_path, doc_path)
+        ok = not problems
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "path": _rel_posix(doc_path, root_path),
+                        "ok": ok,
+                        "problems": problems,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        else:
+            if ok:
+                print("通过: {}".format(_rel_posix(doc_path, root_path)))
+            else:
+                print("未通过: {}".format(_rel_posix(doc_path, root_path)))
+                for problem in problems:
+                    print("- {}".format(problem))
+        return 0 if ok else 1
+
+    if action == "archive":
+        result = archive(root_path, dry_run=bool(getattr(args, "dry_run", False)))
+        if as_json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(_format_archive(result))
+        return 0
+
+    print("ahac plans: 未知动作 {}（支持 check / archive）".format(action), file=sys.stderr)
+    return 2
