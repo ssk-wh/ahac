@@ -10,42 +10,44 @@ ahac 的目标是：**一键帮助用户搭建适合所选项目的 harness 工�
 
 > 详细协议与数据结构见 [SKILL.md](SKILL.md) 与 `references/`。
 
-## 最简单的安装方式（Claude Code 插件，一键安装/更新）
+## 安装
 
-ahac 已打包为 Claude Code 插件（仓库自带 marketplace），推荐用插件方式安装：
+### 方式一：Claude Code 插件安装（推荐，一键安装 / 一键更新）
 
-在 Claude Code 中输入（一条命令，2.1.275+ 支持）：
+ahac 已打包为 Claude Code 插件（仓库自带 marketplace），装好后同时启用 skill `ahac` 与全部 `/ahac:<命令>`（有补全）：
+
+**在 Claude Code 里输入（一条命令，2.1.275+ 支持）：**
 
 ```text
 /plugin install ahac --marketplace ssk-wh/ahac
 ```
 
-或者先加市场再安装：
+**或分两步（也适用于旧版本 Claude Code / 用 `/plugin` 菜单图形化操作）：**
 
 ```text
 /plugin marketplace add ssk-wh/ahac
 /plugin install ahac@ahac
 ```
 
-命令行等价（适合脚本/终端）：
+**或直接用终端命令行：**
 
 ```bash
 claude plugin install ahac --marketplace ssk-wh/ahac
 ```
 
-装好后重开 Claude Code（或新开一个会话），输入 `/ahac:` 即可看到全部命令补全（`/ahac:help`、`/ahac:setup`、`/ahac:evolve`、`/ahac:report` 等），输入 `/ahac:help` 查看每条命令作用。
+装好后重开 Claude Code（或新开一个会话），输入 `/ahac:` 即可看到命令补全（`/ahac:help`、`/ahac:setup`、`/ahac:evolve`、`/ahac:report` 等）；输入 `/ahac:help` 查看每条命令作用。
 
-**一键更新**：
+**一键更新：**
 
 ```bash
 claude plugin update ahac@ahac
 ```
 
-（或 Claude Code 内输入 `/plugin` 在插件管理中更新；更新后重启会话生效。）
+（或在 Claude Code 内输入 `/plugin` → 插件管理里更新；更新后重启会话生效。）
 
-> 不想用插件？也可使用仓库自带的 `install.py` 把 skill 复制到 `~/.claude/skills/ahac`（见下一节），或 `git clone https://github.com/ssk-wh/ahac.git ~/.claude/skills/ahac`；但插件方式是唯一支持一键更新的安装方式。
+> 注意：插件方式与下面的 `install.py` / `git clone` 到 `~/.claude/skills/ahac` 不要叠加安装（会出现重复 skill）；插件方式是唯一支持一键更新的安装方式。
 
-## 安装（脚本方式 / 本地开发 / 卸载）
+### 方式二：不用插件的安装（脚本 / 本地开发 / 卸载）
 
 `install.py` 把 `skills/ahac/` skill 包复制到 Claude Code skills 目录（非插件方式，不支持 `/ahac:<命令>` 补全）：
 
